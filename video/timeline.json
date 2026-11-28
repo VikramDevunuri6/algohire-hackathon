@@ -1,0 +1,62 @@
+{
+  "certificate": "SP-2026-9C5J-X1RT-SDEG",
+  "batchId": "0e25090a-b078-4eb8-a225-9ef115fdfbcc",
+  "scenes": [
+    {
+      "at": 0,
+      "scene": "1 architecture"
+    },
+    {
+      "at": 19,
+      "scene": "2 officer1 approves"
+    },
+    {
+      "at": 24.8,
+      "scene": "3 officer2 approves (quorum)"
+    },
+    {
+      "at": 30.3,
+      "scene": "4 state final approval"
+    },
+    {
+      "at": 35.3,
+      "scene": "5 certificates issued"
+    },
+    {
+      "at": 41,
+      "scene": "6 trace across services"
+    },
+    {
+      "at": 50.8,
+      "scene": "7 public verification VALID"
+    },
+    {
+      "at": 57.5,
+      "scene": "8 failure: stop workflow"
+    },
+    {
+      "at": 61.8,
+      "scene": "9 officer queue fails"
+    },
+    {
+      "at": 66.9,
+      "scene": "10 verification still VALID"
+    },
+    {
+      "at": 72.7,
+      "scene": "11 partner API still answers"
+    },
+    {
+      "at": 79.9,
+      "scene": "12 restore workflow"
+    },
+    {
+      "at": 85.9,
+      "scene": "13 closing"
+    },
+    {
+      "at": 92.8,
+      "scene": "end"
+    }
+  ]
+}

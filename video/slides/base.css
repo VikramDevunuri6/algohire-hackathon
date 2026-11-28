@@ -1,0 +1,8 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: -apple-system, 'Segoe UI', system-ui, sans-serif; background: radial-gradient(1100px 600px at 10% -10%, #2b4c7e 0%, transparent 60%), linear-gradient(180deg, #14233b, #1a2f4f); color: #e8eefc; }
+.wrap { padding: 34px 48px; height: 100%; display: flex; flex-direction: column; gap: 16px; }
+h1 { margin: 0; font-size: 30px; color: #fff; letter-spacing: -0.3px; }
+h1 .gold { color: #f2c94c; }
+.sub { color: #b9c8e4; font-size: 16px; margin-top: 4px; }
+.mono { font-family: ui-monospace, Menlo, monospace; }
