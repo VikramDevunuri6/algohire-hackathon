@@ -179,8 +179,8 @@ export class IntakeService {
         .values(rows.map((r) => ({ identityKey: r.identityKey, idType: r.idType, name: r.name, phone: r.phone, dateOfBirth: r.dateOfBirth })))
         .onConflictDoUpdate({
           target: candidates.identityKey,
-          set: { phone: sql`excluded.phone`, name: sql`excluded.name`, version: sql`${candidates.version} + 1`, updatedAt: sql`now()` },
-          setWhere: sql`${candidates.phone} <> excluded.phone OR ${candidates.name} <> excluded.name`,
+          set: { phone: sql`excluded.phone`, name: sql`excluded.name`, dateOfBirth: sql`excluded.date_of_birth`, version: sql`${candidates.version} + 1`, updatedAt: sql`now()` },
+          setWhere: sql`${candidates.phone} <> excluded.phone OR ${candidates.name} <> excluded.name OR ${candidates.dateOfBirth} <> excluded.date_of_birth`,
         })
         .returning();
       const all = await tx
@@ -211,7 +211,7 @@ export class IntakeService {
             aggregateVersion: c.version,
             kind: 'snapshot',
             actor: actorOf(p),
-            payload: { candidateId: c.id, name: c.name, phone: c.phone, version: c.version },
+            payload: { candidateId: c.id, name: c.name, phone: c.phone, dateOfBirth: c.dateOfBirth, version: c.version },
           }),
         ),
       );

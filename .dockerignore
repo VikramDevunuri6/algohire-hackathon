@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+.git
+**/test
+tests/e2e
+tests/integration
+docs
+*.md

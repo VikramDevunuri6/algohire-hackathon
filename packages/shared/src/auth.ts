@@ -97,3 +97,4 @@ export function principal(req: Request): Principal {
   if (!req.principal) throw unauthorized();
   return req.principal;
 }
+export type { CryptoKey } from 'jose';
