@@ -1,0 +1,97 @@
+import { useEffect, useState } from 'react';
+import { getSession, logout, onSessionChange, type User } from './auth';
+import { useLive } from './live';
+import { Batch, Batches } from './pages/Batches';
+import { MyCertificates } from './pages/Candidate';
+import { CandidateLogin, StaffLogin } from './pages/Login';
+import { Delegations, Queue, Stage } from './pages/Queue';
+import { Corrections, Courses, Partners, Stuck } from './pages/State';
+import { reloaders } from './pages/ui';
+import { Verify } from './pages/Verify';
+
+function useHash() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const on = () => setHash(location.hash);
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return hash.replace(/^#/, '') || '/';
+}
+
+function LiveIndicator() {
+  const mode = useLive(() => reloaders.forEach((r) => r()));
+  return <span className={mode}>● {mode === 'live' ? 'live' : mode === 'polling' ? 'polling' : ''}</span>;
+}
+
+const NAV: Record<User['role'], [string, string][]> = {
+  CENTRE: [['#/', 'Batches']],
+  DISTRICT_OFFICER: [['#/queue', 'Queue'], ['#/', 'Batches'], ['#/delegations', 'Delegations']],
+  QUALITY: [['#/queue', 'Queue'], ['#/', 'Batches']],
+  STATE: [['#/queue', 'Final approvals'], ['#/', 'Batches'], ['#/courses', 'Courses & rules'], ['#/stuck', 'Stuck'], ['#/corrections', 'Corrections'], ['#/partners', 'Partners'], ['#/delegations', 'Delegations']],
+  CANDIDATE: [['#/me', 'My certificates']],
+};
+
+function Staff({ user, route }: { user: User; route: string }) {
+  const [, page, id] = route.split('/');
+  switch (page) {
+    case 'batch':
+      return <Batch id={id!} />;
+    case 'queue':
+      return <Queue />;
+    case 'stage':
+      return <Stage id={id!} />;
+    case 'delegations':
+      return <Delegations />;
+    case 'courses':
+      return <Courses />;
+    case 'stuck':
+      return <Stuck />;
+    case 'corrections':
+      return <Corrections />;
+    case 'partners':
+      return <Partners />;
+    case 'me':
+      return <MyCertificates />;
+    default:
+      return user.role === 'CANDIDATE' ? <MyCertificates /> : <Batches />;
+  }
+}
+
+export function App() {
+  const [session, setSession] = useState(getSession());
+  useEffect(() => onSessionChange(() => setSession(getSession())), []);
+  const route = useHash();
+  const path = location.pathname;
+
+  // Public pages work without a session: QR codes point at /verify/<number>.
+  const verifyMatch = /^\/verify\/([^/]+)/.exec(path);
+  let body;
+  if (verifyMatch) body = <Verify initial={decodeURIComponent(verifyMatch[1]!)} />;
+  else if (!session) body = path.startsWith('/candidate') ? <CandidateLogin /> : (
+      <>
+        <Verify />
+        <StaffLogin />
+        <p><a href="/candidate">Candidate? Log in with your phone</a></p>
+      </>
+    );
+  else body = <Staff user={session.user} route={route} />;
+
+  return (
+    <>
+      <header>
+        <a href="/"><b>SkillPass</b></a>
+        {session && !verifyMatch && NAV[session.user.role].map(([href, label]) => <a key={href} href={href}>{label}</a>)}
+        <span className="spacer" />
+        {session && (
+          <>
+            {!verifyMatch && <LiveIndicator />}
+            <span>{session.user.name} ({session.user.role})</span>
+            <button onClick={() => { logout(); location.href = '/'; }}>Log out</button>
+          </>
+        )}
+      </header>
+      <main>{body}</main>
+    </>
+  );
+}

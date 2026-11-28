@@ -1,0 +1,20 @@
+body { font-family: system-ui, sans-serif; margin: 0; color: #222; background: #fafafa; }
+header { background: #1d3557; color: #fff; padding: 8px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+header a { color: #fff; }
+header .spacer { flex: 1; }
+main { padding: 16px; max-width: 1100px; margin: 0 auto; }
+section { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { border-bottom: 1px solid #eee; padding: 4px 6px; text-align: left; vertical-align: top; }
+input, select, textarea, button { font: inherit; padding: 4px 6px; margin: 2px; }
+textarea { width: 100%; box-sizing: border-box; }
+button { cursor: pointer; }
+.error { color: #b00020; }
+.ok { color: #1b7f3a; }
+.badge { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #eee; font-size: 12px; }
+.VALID, .ACTIVE, .DELIVERED, .APPROVED, .PASSED { background: #d4f4dd; }
+.REVOKED, .REJECTED, .EXHAUSTED, .DEAD, .NOT_FOUND { background: #fbd5d5; }
+.SUPERSEDED, .RETURNED, .UNVERIFIABLE { background: #fdf0c4; }
+.live { color: #8f8; } .polling { color: #fc6; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+small { color: #666; }
