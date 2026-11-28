@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { type Db, type Tx, enqueue, makeEvent, safeEqual, sha256Hex } from '@skillpass/shared';
 import type { CachedCert, VerifyCache } from './cache.js';
+import type { JournalSource } from './projector.js';
 
 export type VerifyStatus = 'VALID' | 'REVOKED' | 'SUPERSEDED' | 'NOT_FOUND' | 'UNVERIFIABLE' | 'INVALID_FORMAT';
 
@@ -12,6 +13,8 @@ export interface VerifyResult {
   nameMatch?: boolean;
   retryAfterSeconds?: number;
 }
+
+const TERMINAL = new Set(['REVOKED', 'SUPERSEDED']);
 
 export const NUMBER_RE = /^SP-\d{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
 
@@ -47,6 +50,8 @@ export class Verifier {
     private readonly cache: VerifyCache | undefined,
     private readonly freshnessBudgetMs: number,
     private readonly now: () => number = Date.now,
+    /** The certificate registry, for `consistency=strong`. */
+    private readonly authority?: JournalSource,
   ) {}
 
   /** Reads the active generation's checkpoint (cached in-process for at most 1 s). */
@@ -70,12 +75,19 @@ export class Verifier {
     this.cached = undefined;
   }
 
+  /**
+   * Only terminal states (REVOKED, SUPERSEDED) are ever served from the cache: they can never
+   * become wrong. ACTIVE and not-found are always read from the projection, so a stale cache
+   * entry (e.g. after a failed post-revocation cache write) can never produce a stale VALID.
+   */
   private async lookup(generation: number, numbers: string[]): Promise<Map<string, CachedCert>> {
-    let found = new Map<string, CachedCert>();
-    if (this.cache) found = await this.cache.getMany(generation, numbers).catch(() => new Map());
+    const found = new Map<string, CachedCert>();
+    if (this.cache) {
+      const cached = await this.cache.getMany(generation, numbers).catch(() => new Map<string, CachedCert>());
+      for (const [n, c] of cached) if (TERMINAL.has(c.status)) found.set(n, c);
+    }
     const misses = numbers.filter((n) => !found.has(n));
     if (misses.length) {
-      const started = this.now();
       const r = await this.db.execute(sql`
         SELECT certificate_id, number, candidate_id, course_title, holder_name, issued_at, status, version, replaced_by_number
           FROM cert_view WHERE generation = ${generation} AND number IN (${sql.join(misses.map((m) => sql`${m}`), sql`, `)})`);
@@ -91,13 +103,13 @@ export class Verifier {
         replacedByNumber: (row.replaced_by_number as string | null) ?? null,
       }));
       for (const c of fromDb) found.set(c.number, c);
-      // Only cache what was read quickly; a slow read is more likely to be stale (see ARCHITECTURE §4.4).
-      if (this.cache && this.now() - started < 1_000) await this.cache.storeMany(generation, fromDb).catch(() => undefined);
+      const terminal = fromDb.filter((c) => TERMINAL.has(c.status));
+      if (this.cache && terminal.length) await this.cache.storeMany(generation, terminal).catch(() => undefined);
     }
     return found;
   }
 
-  async verify(items: { number: string; name?: string }[]): Promise<{ results: VerifyResult[]; found: CachedCert[]; freshness: Freshness }> {
+  async verify(items: { number: string; name?: string }[], opts: { strong?: boolean } = {}): Promise<{ results: VerifyResult[]; found: CachedCert[]; freshness: Freshness }> {
     const freshness = await this.freshness();
     const valid = items.filter((i) => NUMBER_RE.test(i.number));
     const certs = await this.lookup(freshness.generation, [...new Set(valid.map((i) => i.number))]);
@@ -114,7 +126,40 @@ export class Verifier {
       if (!c) return { number: i.number, status: 'NOT_FOUND' };
       return { number: i.number, status: 'VALID', certificate, ...(nameMatch !== undefined ? { nameMatch } : {}) };
     });
+    if (opts.strong) await this.confirmWithRegistry(results, items);
     return { results, found: [...certs.values()], freshness };
+  }
+
+  /**
+   * `consistency=strong`: every positive or not-found answer is confirmed against the certificate
+   * registry before it is returned. This closes the projection-lag window entirely, at the cost of
+   * depending on the certificate service: if it cannot be asked, the answer is UNVERIFIABLE.
+   */
+  private async confirmWithRegistry(results: VerifyResult[], items: { number: string; name?: string }[]) {
+    const toCheck = results.filter((r) => r.status === 'VALID' || r.status === 'NOT_FOUND' || r.status === 'UNVERIFIABLE');
+    if (toCheck.length === 0) return;
+    let truth: Map<string, Awaited<ReturnType<JournalSource['statuses']>>[number]>;
+    try {
+      if (!this.authority) throw new Error('no registry configured');
+      truth = new Map((await this.authority.statuses([...new Set(toCheck.map((r) => r.number))])).map((t) => [t.number, t]));
+    } catch {
+      for (const r of toCheck) Object.assign(r, { status: 'UNVERIFIABLE', certificate: undefined, nameMatch: undefined, retryAfterSeconds: 10 });
+      return;
+    }
+    const names = new Map(items.map((i) => [i.number, i.name]));
+    for (const r of toCheck) {
+      const t = truth.get(r.number);
+      const name = names.get(r.number);
+      for (const k of ['certificate', 'nameMatch', 'replacedBy', 'retryAfterSeconds'] as const) delete r[k];
+      if (!t) {
+        r.status = 'NOT_FOUND';
+        continue;
+      }
+      r.status = t.status === 'ACTIVE' ? 'VALID' : t.status;
+      r.certificate = { holderName: maskName(t.holderName), courseTitle: t.courseTitle, issuedAt: t.issuedAt };
+      if (t.replacedByNumber) r.replacedBy = t.replacedByNumber;
+      if (name !== undefined) r.nameMatch = normalizeName(name) === normalizeName(t.holderName);
+    }
   }
 
   /** Records which partner saw which certificate version (outbox → partner service). */

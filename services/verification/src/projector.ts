@@ -25,9 +25,21 @@ export interface JournalEntry {
   snapshot: JournalSnapshot;
 }
 
+export interface RegistryStatus {
+  number: string;
+  status: 'ACTIVE' | 'REVOKED' | 'SUPERSEDED';
+  version: number;
+  holderName: string;
+  courseTitle: string;
+  issuedAt: string;
+  replacedByNumber: string | null;
+}
+
 export interface JournalSource {
   read(after: number, limit: number): Promise<{ head: number; events: JournalEntry[] }>;
   digest(upto: number): Promise<{ upto: number; digest: string; count: number }>;
+  /** Synchronous registry check used by `consistency=strong`. */
+  statuses(numbers: string[]): Promise<RegistryStatus[]>;
 }
 
 /** HTTP client for the certificate service's journal API. */
@@ -50,6 +62,17 @@ export class HttpJournalSource implements JournalSource {
 
   digest(upto: number) {
     return this.get<{ upto: number; digest: string; count: number }>(`/internal/journal/digest?upto=${upto}`);
+  }
+
+  async statuses(numbers: string[]): Promise<RegistryStatus[]> {
+    const res = await fetch(`${this.baseUrl}/internal/certificates/status`, {
+      method: 'POST',
+      headers: { 'x-internal-token': this.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ numbers }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) throw new Error(`registry status → ${res.status}`);
+    return (await res.json()) as RegistryStatus[];
   }
 }
 

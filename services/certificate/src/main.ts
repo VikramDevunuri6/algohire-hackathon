@@ -19,5 +19,6 @@ await runService('certificate', join(import.meta.dirname, '../drizzle'), async (
     verifyBaseUrl: env('PUBLIC_BASE_URL', 'http://localhost:8080'),
     workerId: `${hostname()}-${process.pid}`,
     leaseMs: envInt('ISSUANCE_LEASE_MS', 60_000),
+    testDelayMs: envInt('ISSUANCE_TEST_DELAY_MS', 0),
   });
 });

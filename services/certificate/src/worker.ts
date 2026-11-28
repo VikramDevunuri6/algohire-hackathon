@@ -25,6 +25,8 @@ export interface WorkerOptions {
   verifyBaseUrl: string;
   faults?: FaultInjector;
   onCommit?: () => void;
+  /** Test-only pause between storing the PDF and committing (0 in normal operation). */
+  testDelayMs?: number;
 }
 
 /**
@@ -90,6 +92,7 @@ export class IssuanceWorker {
       );
       await this.store.put(key, pdf, 'application/pdf');
       await this.faults.hit('worker:after-upload');
+      if (this.o.testDelayMs) await new Promise((r) => setTimeout(r, this.o.testDelayMs));
     }
     return this.commit(lease, key);
   }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Principal } from '@skillpass/shared';
 
 export const STATE: Principal = { sub: 'u-state-1', role: 'STATE', name: 'State Officer' };
@@ -27,7 +28,9 @@ export function candidateCsv(n: number, opts: { seed?: string; fail?: number[] }
   for (let i = 0; i < n; i++) {
     const fail = opts.fail?.includes(i);
     const name = `${FIRST[i % 10]} ${LAST[Math.floor(i / 10) % 10]}`;
-    const phone = `9${String(100000000 + ((i * 7919 + seed.charCodeAt(0) * 31) % 899999999)).padStart(9, '0')}`;
+    // Derived from the whole seed so different batches never share phone numbers.
+    const base = parseInt(createHash('sha1').update(seed).digest('hex').slice(0, 8), 16);
+    const phone = `9${String(100000000 + ((base + i * 7919) % 899999999)).padStart(9, '0')}`;
     lines.push(`ENROLMENT,${seed.toUpperCase()}${String(i).padStart(5, '0')},${name},${phone},2001-04-1${i % 10},${fail ? 60 : 90},${fail ? 20 : 70},80`);
   }
   return lines.join('\n');

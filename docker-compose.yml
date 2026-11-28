@@ -39,7 +39,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
-    ports: ["5432:5432"]
+    ports: ["${PG_PORT:-5432}:5432"]
     command: ["postgres", "-c", "max_connections=300"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres && psql -U postgres -lqt | grep -q partner"]
@@ -51,7 +51,7 @@ services:
     image: nats:2.10-alpine
     command: ["-js", "-sd", "/data", "-m", "8222"]
     volumes: [natsdata:/data]
-    ports: ["4222:4222", "8222:8222"]
+    ports: ["${NATS_PORT:-4222}:4222", "${NATS_MONITOR_PORT:-8222}:8222"]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8222/healthz?js-enabled-only=true | grep -q ok"]
       interval: 2s
@@ -61,7 +61,7 @@ services:
   redis:
     image: redis:7.4-alpine
     command: ["redis-server", "--appendonly", "no", "--save", ""]
-    ports: ["6379:6379"]
+    ports: ["${REDIS_PORT:-6379}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -74,7 +74,7 @@ services:
     volumes:
       - s3data:/data
       - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
-    ports: ["8333:8333"]
+    ports: ["${S3_PORT:-8333}:8333"]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/status >/dev/null 2>&1 || exit 1"]
       interval: 3s
@@ -84,7 +84,7 @@ services:
     image: jaegertracing/all-in-one:1.62.0
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
-    ports: ["16686:16686", "4318:4318"]
+    ports: ["${JAEGER_PORT:-16686}:16686", "${OTLP_PORT:-4318}:4318"]
 
   keys:
     # One-shot: generates the RS256 key pair on first start (dev only; production uses a secret manager).
@@ -160,6 +160,10 @@ services:
       DOWNLOAD_SECRET: ${DOWNLOAD_SECRET:-dev-download-secret-change-me}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-internal-token-change-me}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      ISSUANCE_LEASE_MS: ${ISSUANCE_LEASE_MS:-60000}
+      # Test-only: pause after storing each PDF (before commit) so a crash test can kill the
+      # worker mid-batch deterministically. Always 0 unless a failure test sets it.
+      ISSUANCE_TEST_DELAY_MS: ${ISSUANCE_TEST_DELAY_MS:-0}
     depends_on:
       <<: *node-deps
       s3: { condition: service_healthy }
@@ -231,12 +235,12 @@ services:
     build: { context: ., args: { SERVICE: stubs/providers } }
     environment:
       PORT: "4000"
-    ports: ["4000:4000"]
+    ports: ["${PROVIDERS_PORT:-4000}:4000"]
     restart: unless-stopped
 
   gateway:
     build: { context: ., dockerfile: infra/gateway/Dockerfile }
-    ports: ["8080:8080"]
+    ports: ["${GATEWAY_PORT:-8080}:8080"]
     restart: unless-stopped
 
   # One-shot: loads demo data through the public APIs once everything is healthy (idempotent).

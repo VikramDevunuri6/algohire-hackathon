@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createRedis, handleOnce, makeEvent, sha256Hex, type Bus } from '@skillpass/shared';
+import { createRedis, handleOnce, makeEvent, sha256Hex, type AdvisoryLeader, type Bus } from '@skillpass/shared';
 import { buildCertificate } from '../../../certificate/src/app.js';
 import type { CertificateService } from '../../../certificate/src/certificates.js';
 import type { IssuanceWorker } from '../../../certificate/src/worker.js';
@@ -32,12 +32,16 @@ class SwitchableSource implements JournalSource {
     if (this.down) return Promise.reject(new Error('certificate service unreachable'));
     return this.inner.digest(upto);
   }
+  statuses(numbers: string[]) {
+    if (this.down) return Promise.reject(new Error('certificate service unreachable'));
+    return this.inner.statuses(numbers);
+  }
 }
 
 describe('verification consistency (real certificate service + Postgres + NATS + Redis)', () => {
   let bus: Bus;
   let cert: TestService<{ service: CertificateService; worker: IssuanceWorker }>;
-  let ver: TestService<{ verifier: Verifier; projector: Projector; syncNow: () => Promise<void> }>;
+  let ver: TestService<{ verifier: Verifier; projector: Projector; syncNow: () => Promise<void>; leader: AdvisoryLeader }>;
   let source: SwitchableSource;
   let stateToken: string;
   const redis = createRedis(REDIS_URL);
@@ -130,6 +134,56 @@ describe('verification consistency (real certificate service + Postgres + NATS +
 
     source.down = false;
     await waitFor(async () => (await statusOf(valid!.number)) === 'VALID', { timeout: 10_000 });
+  });
+
+  it('N-4 window (default mode): after a revocation the projection may answer VALID only until R + Δ, then UNVERIFIABLE; strong mode never does', async () => {
+    const [c] = await issue(1);
+    await waitFor(async () => (await statusOf(c!.number)) === 'VALID');
+    // Freeze the projector (no nudges, no polls): the worst case, e.g. verification partitioned from certificate.
+    await ver.parts.leader.stop();
+    const R = Date.now();
+    await cert.call('POST', `/certificates/${c!.id}/revoke`, { token: stateToken, body: { reason: 'stale window test' } });
+    const observed: { t: number; status: string }[] = [];
+    while (Date.now() - R < 4_000) {
+      observed.push({ t: Date.now() - R, status: await statusOf(c!.number) });
+      // Strong mode asks the registry, so it is correct immediately, every time.
+      expect((await ver.call('GET', `/public/verify/${c!.number}?consistency=strong`)).body.status).toBe('REVOKED');
+      await sleep(100);
+    }
+    const lastValid = Math.max(...observed.filter((o) => o.status === 'VALID').map((o) => o.t), -1);
+    const firstUnverifiable = observed.find((o) => o.status === 'UNVERIFIABLE')?.t;
+    // The documented gap: stale VALID is possible inside the window, never after it.
+    expect(lastValid).toBeLessThan(2_000 + 100); // Δ = 2 s in this suite (+ one poll step)
+    expect(firstUnverifiable).toBeDefined();
+    expect(observed.every((o) => o.status === 'VALID' || o.status === 'UNVERIFIABLE')).toBe(true);
+    ver.parts.leader.start();
+    await waitFor(async () => (await statusOf(c!.number)) === 'REVOKED', { timeout: 10_000 });
+  });
+
+  it('N-4: a stale ACTIVE entry in the cache can never produce VALID (only terminal states are served from cache)', async () => {
+    const [c] = await issue(1);
+    await waitFor(async () => (await statusOf(c!.number)) === 'VALID');
+    await cert.call('POST', `/certificates/${c!.id}/revoke`, { token: stateToken, body: { reason: 'cache test' } });
+    await waitFor(async () => (await statusOf(c!.number)) === 'REVOKED');
+    // Simulate the worst cache failure: a newer-looking ACTIVE entry stuck in Redis.
+    const gen = (await ver.parts.verifier.freshness()).generation;
+    await redis.del(`vcert:${gen}:${c!.number}`);
+    await new VerifyCache(redis).storeMany(gen, [{ certificateId: c!.id, number: c!.number, candidateId: randomUUID(), courseTitle: 'W', holderName: 'X Y', issuedAt: new Date().toISOString(), status: 'ACTIVE', version: 999, replacedByNumber: null }]);
+    expect(await statusOf(c!.number)).toBe('REVOKED');
+  });
+
+  it('strong mode: when the registry cannot be reached, positive answers are UNVERIFIABLE (terminal answers still served)', async () => {
+    const [valid, revoked] = await issue(2);
+    await cert.call('POST', `/certificates/${revoked!.id}/revoke`, { token: stateToken, body: { reason: 'strong mode test' } });
+    await waitFor(async () => (await statusOf(revoked!.number)) === 'REVOKED' && (await statusOf(valid!.number)) === 'VALID');
+    expect((await ver.call('GET', `/public/verify/${valid!.number}?consistency=strong`)).body.status).toBe('VALID');
+    source.down = true;
+    try {
+      expect((await ver.call('GET', `/public/verify/${valid!.number}?consistency=strong`)).body.status).toBe('UNVERIFIABLE');
+      expect((await ver.call('GET', `/public/verify/${revoked!.number}?consistency=strong`)).body.status).toBe('REVOKED');
+    } finally {
+      source.down = false;
+    }
   });
 
   it('M-6 / T-1: with the broker unavailable to the projector, the journal poll keeps answers fresh and correct', async () => {
@@ -226,6 +280,7 @@ describe('projector ordering rules (real Postgres, synthetic journal)', () => {
   const fake: JournalSource = {
     read: async (after, limit) => ({ head: entries.length, events: entries.filter((e) => e.position > after).slice(0, limit) }),
     digest: async () => ({ upto: 0, digest: '', count: 0 }),
+    statuses: async () => [],
   };
   beforeAll(async () => {
     database = await createTestDatabase('verification', VERIFY_MIGRATIONS);

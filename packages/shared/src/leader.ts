@@ -21,6 +21,7 @@ export class AdvisoryLeader {
   ) {}
 
   start(): void {
+    this.stopped = false;
     void this.tick();
   }
 

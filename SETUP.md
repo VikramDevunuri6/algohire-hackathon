@@ -89,6 +89,28 @@ not touch the demo data. E2E tests create their own courses and batches. They do
 > macOS: if `docker` is not on your PATH (recent Docker Desktop versions), the e2e helpers fall
 > back to `/Applications/Docker.app/Contents/Resources/bin/docker`. Override with `DOCKER_BIN=...`.
 
+### Run the failure tests on an isolated stack (keeps your demo stack untouched)
+
+Failure tests stop and kill containers. To run them without touching a running demo stack, start a
+second copy from a fresh clone with its own project name (so it gets new, empty volumes) and its
+own host ports:
+
+```bash
+git clone <repo-url> skillpass-verify && cd skillpass-verify
+export COMPOSE_PROJECT_NAME=skillpass-verify \
+  GATEWAY_PORT=18080 PROVIDERS_PORT=14000 PG_PORT=15432 NATS_PORT=14222 NATS_MONITOR_PORT=18222 \
+  REDIS_PORT=16379 S3_PORT=18333 JAEGER_PORT=26686 OTLP_PORT=14318 PUBLIC_BASE_URL=http://localhost:18080
+export E2E_GATEWAY=http://localhost:18080 E2E_PROVIDERS=http://localhost:14000 \
+  TEST_PG_ADMIN_URL=postgres://postgres:postgres@localhost:15432/postgres TEST_NATS_URL=nats://localhost:14222 \
+  TEST_REDIS_URL=redis://localhost:16379 TEST_S3_ENDPOINT=http://localhost:18333
+docker compose up --build -d && docker compose logs -f demo-seed
+pnpm install && pnpm typecheck && pnpm lint && pnpm test
+# Full-length outage tests (10 minutes / 1 hour, real wall-clock time):
+E2E_LONG=1 pnpm vitest run --project e2e tests/e2e/workflow-outage.long.test.ts
+E2E_LONG=1 pnpm vitest run --project e2e tests/e2e/partner-downtime.long.test.ts
+docker compose down -v      # removes only this copy's containers and volumes
+```
+
 ## 4. Stop a service and watch the rest cope
 
 Pick a certificate number from `docker compose logs demo-seed`.

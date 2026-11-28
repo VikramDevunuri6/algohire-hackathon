@@ -15,7 +15,7 @@ describe('end-to-end: approval to verification (docker compose stack)', () => {
   let numbers: { id: string; number: string }[] = [];
 
   beforeAll(async () => {
-    [state, centre, officer1, officer2] = await Promise.all(['state', 'centre-a', 'officer1', 'officer2'].map(login));
+    [state, centre, officer1, officer2] = (await Promise.all(['state', 'centre-a', 'officer1', 'officer2'].map(login))) as [string, string, string, string];
   });
 
   afterAll(() => {

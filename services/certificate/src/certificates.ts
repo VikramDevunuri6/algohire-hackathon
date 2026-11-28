@@ -319,6 +319,26 @@ export class CertificateService {
     return { key: c.key, number: c.number };
   }
 
+  /**
+   * Registry truth for public numbers. PENDING and VOID certificates are not public, so they are
+   * reported as NOT_FOUND exactly as verification would.
+   */
+  async registryStatus(numbers: string[]) {
+    const rows = await this.db.execute(sql`
+      SELECT c.number, c.status, c.version, c.holder_name, c.course_title, c.issued_at, s.number AS superseded_by_number
+        FROM certificates c LEFT JOIN certificates s ON s.id = c.superseded_by_id
+       WHERE c.number IN (${sql.join(numbers.map((n) => sql`${n}`), sql`, `)}) AND c.status IN ('ACTIVE', 'REVOKED', 'SUPERSEDED')`);
+    return rows.rows.map((r) => ({
+      number: r.number as string,
+      status: r.status as string,
+      version: Number(r.version),
+      holderName: r.holder_name as string,
+      courseTitle: r.course_title as string,
+      issuedAt: new Date(r.issued_at as string).toISOString(),
+      replacedByNumber: (r.superseded_by_number as string | null) ?? null,
+    }));
+  }
+
   // ---------------------------------------------------------------- ops
 
   async stuck() {

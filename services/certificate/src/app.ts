@@ -28,6 +28,7 @@ export interface CertificateOptions {
   verifyBaseUrl: string;
   workerId: string;
   leaseMs?: number;
+  testDelayMs?: number;
   runWorker?: boolean;
 }
 
@@ -46,6 +47,7 @@ export async function buildCertificate(ctx: ServiceContext, o: CertificateOption
   const worker = new IssuanceWorker(database.db, o.store, log, {
     workerId: o.workerId,
     leaseMs: o.leaseMs,
+    testDelayMs: o.testDelayMs,
     verifyBaseUrl: o.verifyBaseUrl,
     faults: ctx.faults,
     onCommit: () => relay.kick(),
@@ -99,6 +101,11 @@ export async function buildCertificate(ctx: ServiceContext, o: CertificateOption
     const after = parse(z.coerce.number().int().min(0), req.query.after ?? 0);
     const limit = parse(z.coerce.number().int().min(1).max(1000), req.query.limit ?? 500);
     res.json(await readJournal(database.db, after, limit));
+  });
+  // Authoritative status straight from the registry (verification's `consistency=strong` mode).
+  app.post('/internal/certificates/status', internal, async (req, res) => {
+    const body = parse(z.object({ numbers: z.array(z.string().max(40)).min(1).max(1000) }), req.body);
+    res.json(await service.registryStatus(body.numbers));
   });
   app.get('/internal/journal/digest', internal, async (req, res) => {
     const upto = parse(z.coerce.number().int().min(0), req.query.upto);

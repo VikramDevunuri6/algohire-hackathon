@@ -43,7 +43,7 @@ export interface VerificationOptions {
 export async function buildVerification(ctx: ServiceContext, o: VerificationOptions): Promise<ServiceParts & { verifier: Verifier; projector: Projector; leader: AdvisoryLeader; syncNow: () => Promise<void> }> {
   const { database, log, bus } = ctx;
   const cache = o.redis ? new VerifyCache(o.redis, o.cacheTtlMs ?? 10_000) : undefined;
-  const verifier = new Verifier(database.db, cache, o.freshnessBudgetMs ?? 30_000);
+  const verifier = new Verifier(database.db, cache, o.freshnessBudgetMs ?? 30_000, Date.now, o.journal);
   const projector = new Projector(database.db, o.journal, log, cache);
   const limiter = new RateLimiter(o.redis, o.replicasHint ?? 2);
   const role = o.role ?? 'all';
@@ -78,7 +78,8 @@ export async function buildVerification(ctx: ServiceContext, o: VerificationOpti
         }
         const number = String(req.params.number).trim().toUpperCase().slice(0, 40);
         try {
-          const { results, freshness } = await verifier.verify([{ number }]);
+          const strong = req.query.consistency === 'strong';
+          const { results, freshness } = await verifier.verify([{ number }], { strong });
           const r = results[0]!;
           if (r.status === 'UNVERIFIABLE') res.setHeader('retry-after', String(r.retryAfterSeconds ?? 10));
           res.setHeader('cache-control', 'no-store');
@@ -124,7 +125,8 @@ export async function buildVerification(ctx: ServiceContext, o: VerificationOpti
       if (!release) return busy(res);
       try {
         const items = body.certificates.map((c) => ({ number: c.number.trim().toUpperCase(), name: c.name }));
-        const { results, found, freshness } = await verifier.verify(items);
+        const strong = req.query.consistency === 'strong';
+        const { results, found, freshness } = await verifier.verify(items, { strong });
         await verifier.recordPartnerChecks(partner.partnerId, found).catch((err) => log.error({ err: String(err) }, 'failed to record partner checks'));
         res.setHeader('x-ratelimit-remaining', String(decision.remaining));
         res.setHeader('cache-control', 'no-store');
