@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { Badge, Err, Section, fmt, short, useAction, useLoad } from './ui';
+import { Badge, BatchLabel, Err, Section, fmt, short, stageLabel, useAction, useBatchIndex, useLoad } from './ui';
 
 const EXAMPLE_RULES = JSON.stringify(
   {
@@ -94,6 +94,7 @@ function RuleEditor({ courseId }: { courseId: string }) {
 }
 
 export function Stuck() {
+  const batches = useBatchIndex();
   const wf = useLoad(() => api('GET', '/api/workflow/stuck'));
   const cert = useLoad(() => api('GET', '/api/certificate/stuck'));
   const notif = useLoad(() => api('GET', '/api/notification/stuck'));
@@ -109,8 +110,8 @@ export function Stuck() {
           <tbody>
             {(wf.data ?? []).map((s: { id: string; stage_type: string; batch_id: string; course_title: string; assigned_to: string; due_at: string; escalated_at: string | null }) => (
               <tr key={s.id}>
-                <td><a href={`#/stage/${s.id}`}>{s.stage_type}</a></td>
-                <td><a href={`#/batch/${s.batch_id}`}>{short(s.batch_id)}</a></td>
+                <td><a href={`#/stage/${s.id}`}>{stageLabel(s.stage_type)}</a></td>
+                <td><BatchLabel id={s.batch_id} info={batches.byId.get(s.batch_id)} /></td>
                 <td>{s.course_title}</td>
                 <td>{s.assigned_to}</td>
                 <td>{fmt(s.due_at)}</td>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { getSession } from '../auth';
-import { Badge, Err, Section, fmt, short, useAction, useLoad } from './ui';
+import { Badge, BatchLabel, CertNo, Err, Section, batchRef, downloadCertificatePdf, fmt, stageLabel, useAction, useLoad, type BatchInfo } from './ui';
 
 export function Batches() {
   const user = getSession()!.user;
@@ -40,23 +40,23 @@ export function Batches() {
       )}
       <Section title="Batches">
         <Err e={batches.error} />
-        <table>
+        <table className="list">
           <thead>
-            <tr><th>Title</th><th>Centre</th><th>District</th><th>Status</th><th>Revision</th><th>Updated</th></tr>
+            <tr><th>Batch</th><th>Course</th><th>Centre</th><th>Status</th><th>Updated</th></tr>
           </thead>
           <tbody>
-            {(batches.data ?? []).map((b: { id: string; title: string; centreId: string; districtId: string; status: string; currentRevision: number; updatedAt: string }) => (
-              <tr key={b.id}>
-                <td><a href={`#/batch/${b.id}`}>{b.title}</a> <small>{short(b.id)}</small></td>
-                <td>{b.centreId}</td>
-                <td>{b.districtId}</td>
+            {(batches.data ?? []).map((b: BatchInfo) => (
+              <tr key={b.id} onClick={() => (location.hash = `#/batch/${b.id}`)} className="clickable">
+                <td><BatchLabel id={b.id} info={b} revision={b.currentRevision} /></td>
+                <td><span className="code">{b.courseCode}</span> {b.courseTitle}</td>
+                <td>{b.centreId} <small>· {b.districtId}</small></td>
                 <td><Badge s={b.status} /></td>
-                <td>{b.currentRevision}</td>
-                <td>{fmt(b.updatedAt)}</td>
+                <td><small>{fmt(b.updatedAt)}</small></td>
               </tr>
             ))}
           </tbody>
         </table>
+        {batches.data?.length === 0 && <p className="empty">No batches yet.</p>}
       </Section>
     </>
   );
@@ -93,11 +93,21 @@ export function Batch({ id }: { id: string }) {
     <>
       <Err e={b.error} />
       {b.data && (
-        <Section title={`Batch: ${b.data.batch.title}`}>
-          <p>
-            Status <Badge s={b.data.batch.status} /> · centre {b.data.batch.centreId} · district {b.data.batch.districtId} · revision {current.revisionNo} ·{' '}
-            rules v{current.ruleVersion.version} {current.preview ? '(preview: fixed when submitted)' : '(fixed at submission)'}
-          </p>
+        <Section
+          title={
+            <span className="page-title">
+              <span className="ref big">{batchRef(b.data.batch.refNo)}</span> {b.data.batch.title}
+            </span>
+          }
+          actions={<Badge s={b.data.batch.status} />}
+        >
+          <dl className="facts">
+            <div><dt>Course</dt><dd><span className="code">{b.data.batch.courseCode}</span> {b.data.batch.courseTitle}</dd></div>
+            <div><dt>Centre</dt><dd>{b.data.batch.centreId} · {b.data.batch.districtId}</dd></div>
+            <div><dt>Revision</dt><dd>{current.revisionNo}</dd></div>
+            <div><dt>Rules</dt><dd>version {current.ruleVersion.version} <small>{current.preview ? '(preview: fixed when submitted)' : '(fixed at submission)'}</small></dd></div>
+            {current.stage && current.status === 'SUBMITTED' && <div><dt>Now at</dt><dd>{stageLabel(current.stage)}</dd></div>}
+          </dl>
           {current.decisionReason && <p>Decision reason: <b>{current.decisionReason}</b></p>}
           <p>
             Revisions:{' '}
@@ -162,6 +172,7 @@ export function Batch({ id }: { id: string }) {
           </table>
         </Section>
       )}
+      {history.data && <DecisionCallout h={history.data} />}
       {history.data && <History h={history.data} />}
       {issuance.data && issuance.data.outcomes.length > 0 && <Issuance data={issuance.data} canRevoke={user.role === 'STATE'} />}
     </>
@@ -177,7 +188,7 @@ function History({ h }: { h: { stages: { id: string; stageType: string; status: 
           {h.stages.map((s) => (
             <tr key={s.id}>
               <td>{s.revisionNo}</td>
-              <td>{s.stageType}</td>
+              <td>{stageLabel(s.stageType)}</td>
               <td><Badge s={s.status} /> {s.escalatedAt && <Badge s="ESCALATED" />}</td>
               <td>{s.assignedTo}</td>
               <td>{fmt(s.dueAt)}</td>
@@ -211,11 +222,14 @@ function Issuance({ data, canRevoke }: { data: { summary: Record<string, number>
         <tbody>
           {data.certificates.map((c) => (
             <tr key={c.id}>
-              <td><a href={`/verify/${c.number}`}>{c.number}</a></td>
+              <td><CertNo n={c.number} /></td>
               <td>{c.holderName} {c.override && <small>(override: {c.override.reason})</small>}</td>
               <td><Badge s={c.status} /></td>
               <td>{c.job && `${c.job.status} (${c.job.attempts})`}</td>
-              <td>
+              <td className="actions">
+                {c.status !== 'PENDING' && (
+                  <button onClick={() => void a.run(() => downloadCertificatePdf(c.id))}>Download PDF</button>
+                )}
                 {canRevoke && c.status === 'ACTIVE' && (
                   <button
                     onClick={() => {
@@ -232,5 +246,33 @@ function Issuance({ data, canRevoke }: { data: { summary: Record<string, number>
         </tbody>
       </table>
     </Section>
+  );
+}
+
+const STAGE_ROLE: Record<string, string> = { DISTRICT_REVIEW: 'DISTRICT_OFFICER', QUALITY_REVIEW: 'QUALITY', STATE_REVIEW: 'STATE' };
+
+/** Tells the reviewer, on the batch page itself, that a decision is waiting for them. */
+function DecisionCallout({ h }: { h: { stages: { id: string; stageType: string; status: string; districtId: string; quorum: number }[]; votes: { stageId: string; actualActorId: string; representedOfficerId: string }[] } }) {
+  const user = getSession()!.user;
+  const open = h.stages.find((s) => s.status === 'OPEN');
+  if (!open || STAGE_ROLE[open.stageType] !== user.role) return null;
+  if (open.stageType === 'DISTRICT_REVIEW' && user.districtId !== open.districtId) return null;
+  const votes = h.votes.filter((v) => v.stageId === open.id);
+  const voted = votes.some((v) => v.actualActorId === user.sub);
+  return (
+    <section className={`callout ${voted ? 'done' : ''}`}>
+      {voted ? (
+        <span>
+          You have approved this batch at <b>{stageLabel(open.stageType)}</b>. Waiting for {open.quorum - votes.length} more approval{open.quorum - votes.length === 1 ? '' : 's'} from another officer.
+        </span>
+      ) : (
+        <>
+          <span>
+            This batch is waiting for <b>your decision</b> at <b>{stageLabel(open.stageType)}</b> ({votes.length}/{open.quorum} approvals so far).
+          </span>
+          <a className="button primary" href={`#/stage/${open.id}`}>Review &amp; decide →</a>
+        </>
+      )}
+    </section>
   );
 }

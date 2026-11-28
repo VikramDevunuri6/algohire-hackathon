@@ -1,29 +1,30 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { getSession } from '../auth';
-import { Badge, Err, Section, fmt, short, useAction, useLoad } from './ui';
+import { Badge, BatchLabel, Err, Section, batchRef, fmt, stageLabel, useAction, useBatchIndex, useLoad } from './ui';
 
 interface QueueRow { id: string; batch_id: string; revision_no: number; stage_type: string; centre_id: string; course_title: string; candidate_count: number; qualified_count: number; rule_version: number; due_at: string; votes?: number; quorum: number; on_behalf_of?: string | null; assigned_to?: string | null; escalated_at?: string | null }
 
 export function Queue() {
   const q = useLoad(() => api('GET', '/api/workflow/queue'));
+  const batches = useBatchIndex();
   return (
     <Section title="Waiting for me">
       <Err e={q.error} />
-      <table>
-        <thead><tr><th>Stage</th><th>Batch</th><th>Course</th><th>Centre</th><th>Qualified</th><th>Votes</th><th>Due</th><th></th></tr></thead>
+      <table className="list">
+        <thead><tr><th>Batch</th><th>Stage</th><th>Course</th><th>Centre</th><th>Qualified</th><th>Votes</th><th>Due</th><th></th></tr></thead>
         <tbody>
           {(q.data ?? []).map((s: QueueRow) => (
             <tr key={s.id}>
-              <td>{s.stage_type}</td>
-              <td><a href={`#/batch/${s.batch_id}`}>{short(s.batch_id)}</a> r{s.revision_no}</td>
-              <td>{s.course_title} (rules v{s.rule_version})</td>
+              <td><BatchLabel id={s.batch_id} info={batches.byId.get(s.batch_id)} revision={s.revision_no} /></td>
+              <td>{stageLabel(s.stage_type)}</td>
+              <td>{s.course_title} <small>(rules v{s.rule_version})</small></td>
               <td>{s.centre_id}</td>
               <td>{s.qualified_count}/{s.candidate_count}</td>
               <td>{s.votes ?? 0}/{s.quorum}</td>
               <td>{fmt(s.due_at)} {new Date(s.due_at) < new Date() && <Badge s="OVERDUE" />} {s.escalated_at && <Badge s="ESCALATED" />}</td>
               <td>
-                <a href={`#/stage/${s.id}`}>Review</a>
+                <a className="button" href={`#/stage/${s.id}`}>Review</a>
                 {s.on_behalf_of && <small> (can act for {s.on_behalf_of})</small>}
               </td>
             </tr>
@@ -40,6 +41,7 @@ interface StageCand { candidateId: string; name: string; qualified: boolean; rea
 export function Stage({ id }: { id: string }) {
   const user = getSession()!.user;
   const s = useLoad(() => api('GET', `/api/workflow/stages/${id}`), [id]);
+  const batches = useBatchIndex();
   const delegations = useLoad(() => (user.role === 'DISTRICT_OFFICER' ? api('GET', '/api/workflow/delegations') : Promise.resolve([])));
   const [reason, setReason] = useState('');
   const [onBehalfOf, setOnBehalfOf] = useState('');
@@ -65,7 +67,14 @@ export function Stage({ id }: { id: string }) {
   const { stage, revision, candidates, votes } = s.data;
   const isStateReview = stage.stageType === 'STATE_REVIEW' && user.role === 'STATE';
   return (
-    <Section title={`${stage.stageType} · batch ${short(stage.batchId)} rev ${stage.revisionNo}`}>
+    <Section
+      title={
+        <span className="page-title">
+          {stageLabel(stage.stageType)}: <span className="ref big">{batchRef(batches.byId.get(stage.batchId)?.refNo)}</span> {batches.byId.get(stage.batchId)?.title ?? ''}
+        </span>
+      }
+      actions={<Badge s={stage.status} />}
+    >
       <p>
         Status <Badge s={stage.status} /> · quorum {stage.quorum} · due {fmt(stage.dueAt)} · course {revision?.courseTitle} · rules v{revision?.ruleVersion} ·{' '}
         <a href={`#/batch/${stage.batchId}`}>batch details</a>
@@ -131,9 +140,9 @@ export function Stage({ id }: { id: string }) {
           )}
           <textarea rows={2} placeholder="Reason (required to send back or reject)" value={reason} onChange={(e) => setReason(e.target.value)} />
           <div className="row">
-            <button disabled={a.busy} onClick={() => void decide('APPROVE')}>Approve</button>
-            <button disabled={a.busy} onClick={() => void decide('RETURN')}>Send back</button>
-            <button disabled={a.busy} onClick={() => void decide('REJECT')}>Reject</button>
+            <button className="approve" disabled={a.busy} onClick={() => void decide('APPROVE')}>✓ Approve</button>
+            <button className="return" disabled={a.busy} onClick={() => void decide('RETURN')}>↩ Send back</button>
+            <button className="reject" disabled={a.busy} onClick={() => void decide('REJECT')}>✕ Reject</button>
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { Badge, Err, Section, fmt, useAction, useLoad } from './ui';
+import { Badge, downloadCertificatePdf, Err, fmt, Section, useAction, useLoad } from './ui';
 
 interface Cert { id: string; number: string; status: string; holderName: string; courseTitle: string; issuedAt: string; supersededById: string | null }
 
@@ -50,10 +50,7 @@ function CertCard({ c, run }: { c: Cert; run: (fn: () => Promise<unknown>, ok?: 
         {c.status !== 'PENDING' && (
           <button
             onClick={() =>
-              void run(async () => {
-                const l = await api('POST', `/api/certificate/certificates/${c.id}/download-link`);
-                window.open(`/api/certificate/downloads/${l.token}`, '_blank');
-              })
+              void run(() => downloadCertificatePdf(c.id))
             }
           >
             Download PDF

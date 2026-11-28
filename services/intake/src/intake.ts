@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import {
   AppError,
   type Db,
@@ -136,7 +136,13 @@ export class IntakeService {
     const where =
       p.role === 'CENTRE' ? eq(batches.centreId, p.centreId ?? '-') : p.role === 'DISTRICT_OFFICER' ? eq(batches.districtId, p.districtId ?? '-') : undefined;
     if (p.role === 'CANDIDATE') throw forbidden();
-    return this.db.select().from(batches).where(where).orderBy(desc(batches.createdAt)).limit(500);
+    return this.db
+      .select({ ...getTableColumns(batches), courseCode: courses.code, courseTitle: courses.title })
+      .from(batches)
+      .innerJoin(courses, eq(courses.id, batches.courseId))
+      .where(where)
+      .orderBy(desc(batches.createdAt))
+      .limit(500);
   }
 
   private async loadBatch(tx: Db | Tx, batchId: string, lock = false) {
@@ -257,8 +263,9 @@ export class IntakeService {
           .where(and(inArray(certifiedCandidates.candidateId, rows.map((r) => r.candidateId)), eq(certifiedCandidates.courseId, batch.courseId), eq(certifiedCandidates.status, 'ACTIVE')))
       : [];
     const certified = new Set(already.map((a) => a.candidateId));
+    const [course] = await this.db.select({ code: courses.code, title: courses.title }).from(courses).where(eq(courses.id, batch.courseId));
     return {
-      batch,
+      batch: { ...batch, courseCode: course?.code, courseTitle: course?.title },
       revisions,
       current: {
         ...current,

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { boolean, date, index, integer, jsonb, numeric, pgTable, primaryKey, serial, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 export { outbox, inbox, deadLetters } from '@skillpass/shared';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -43,6 +43,8 @@ export const batches = pgTable(
   'batches',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /** Human-friendly reference shown as B-0042 (sequential; the UUID stays the real key). */
+    refNo: serial('ref_no').notNull().unique(),
     centreId: text('centre_id').notNull(),
     districtId: text('district_id').notNull(),
     courseId: uuid('course_id').notNull().references(() => courses.id),

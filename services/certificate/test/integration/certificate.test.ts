@@ -292,5 +292,7 @@ describe('certificate service (real Postgres + NATS + S3)', () => {
     const input = { number: 'SP-2026-AAAA-BBBB-CCCC', holderName: 'Asha Kumar', courseTitle: 'Solar', issuedAt: new Date('2026-11-01T10:00:00Z'), ruleVersion: 2 };
     const [a, b] = await Promise.all([renderCertificatePdf(input, 'http://v'), renderCertificatePdf(input, 'http://v')]);
     expect(a.equals(b)).toBe(true);
+    expect(a.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(a.toString('latin1').match(/\/Type \/Page[^s]/g)).toHaveLength(1); // one A4 page
   });
 });
