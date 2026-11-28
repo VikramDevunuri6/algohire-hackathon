@@ -3,6 +3,7 @@ import { getSession, logout, onSessionChange, type User } from './auth';
 import { useLive } from './live';
 import { Batch, Batches } from './pages/Batches';
 import { MyCertificates } from './pages/Candidate';
+import { Dashboard } from './pages/Dashboard';
 import { Landing } from './pages/Landing';
 import { Delegations, Queue, Stage } from './pages/Queue';
 import { Corrections, Courses, Partners, Stuck } from './pages/State';
@@ -25,10 +26,10 @@ function LiveIndicator() {
 }
 
 const NAV: Record<User['role'], [string, string][]> = {
-  CENTRE: [['#/', 'Batches']],
-  DISTRICT_OFFICER: [['#/queue', 'Queue'], ['#/', 'Batches'], ['#/delegations', 'Delegations']],
-  QUALITY: [['#/queue', 'Queue'], ['#/', 'Batches']],
-  STATE: [['#/queue', 'Final approvals'], ['#/', 'Batches'], ['#/courses', 'Courses & rules'], ['#/stuck', 'Stuck'], ['#/corrections', 'Corrections'], ['#/partners', 'Partners'], ['#/delegations', 'Delegations']],
+  CENTRE: [['#/', 'Dashboard'], ['#/batches', 'Batches']],
+  DISTRICT_OFFICER: [['#/', 'Dashboard'], ['#/queue', 'Queue'], ['#/batches', 'Batches'], ['#/delegations', 'Delegations']],
+  QUALITY: [['#/', 'Dashboard'], ['#/queue', 'Queue'], ['#/batches', 'Batches']],
+  STATE: [['#/', 'Dashboard'], ['#/queue', 'Final approvals'], ['#/batches', 'Batches'], ['#/courses', 'Courses & rules'], ['#/stuck', 'Stuck'], ['#/corrections', 'Corrections'], ['#/partners', 'Partners'], ['#/delegations', 'Delegations']],
   CANDIDATE: [['#/me', 'My certificates']],
 };
 
@@ -37,6 +38,8 @@ function Staff({ user, route }: { user: User; route: string }) {
   switch (page) {
     case 'batch':
       return <Batch id={id!} />;
+    case 'batches':
+      return <Batches />;
     case 'queue':
       return <Queue />;
     case 'stage':
@@ -54,7 +57,7 @@ function Staff({ user, route }: { user: User; route: string }) {
     case 'me':
       return <MyCertificates />;
     default:
-      return user.role === 'CANDIDATE' ? <MyCertificates /> : <Batches />;
+      return user.role === 'CANDIDATE' ? <MyCertificates /> : <Dashboard />;
   }
 }
 
@@ -75,12 +78,14 @@ export function App() {
     <>
       <header>
         <a href="/" className="brand"><span className="brand-mark">SP</span><b>SkillPass</b></a>
-        {session && !verifyMatch && NAV[session.user.role].map(([href, label]) => <a key={href} href={href}>{label}</a>)}
+        {session && !verifyMatch && NAV[session.user.role].map(([href, label]) => (
+          <a key={href} href={href} className={`nav ${('#' + route) === href || (href === '#/' && route === '/') ? 'active' : ''}`}>{label}</a>
+        ))}
         <span className="spacer" />
         {session && (
           <>
             {!verifyMatch && <LiveIndicator />}
-            <span>{session.user.name} ({session.user.role})</span>
+            <span className="who">{session.user.name}<small>{session.user.role.replace('_', ' ').toLowerCase()}</small></span>
             <button onClick={() => { logout(); location.href = '/'; }}>Log out</button>
           </>
         )}
