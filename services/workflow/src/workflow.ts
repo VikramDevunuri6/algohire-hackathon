@@ -465,7 +465,12 @@ export class WorkflowService {
     const endsAt = new Date(input.endsAt);
     if (!(endsAt > startsAt)) throw badRequest('INVALID_WINDOW', 'endsAt must be after startsAt');
     if (endsAt.getTime() - startsAt.getTime() > 60 * 24 * 3600_000) throw badRequest('INVALID_WINDOW', 'A delegation can last at most 60 days');
-    const [d] = await this.db.insert(delegations).values({ delegatorId: p.sub, delegateId: input.delegateId, districtId: p.districtId, startsAt, endsAt }).returning();
+    // "Starts now" uses the database clock: activity checks (`starts_at <= now()`) run in the
+    // database, and an app-server clock running ahead would make a fresh delegation look future.
+    const [d] = await this.db
+      .insert(delegations)
+      .values({ delegatorId: p.sub, delegateId: input.delegateId, districtId: p.districtId, startsAt: input.startsAt ? startsAt : sql`now()`, endsAt })
+      .returning();
     return d!;
   }
 

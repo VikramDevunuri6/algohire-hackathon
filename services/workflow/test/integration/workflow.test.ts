@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { handleOnce, makeEvent, type Principal } from '@skillpass/shared';
 import { buildWorkflow } from '../../src/app.js';
 import { DEFAULT_CONFIG, type WorkflowService } from '../../src/workflow.js';
@@ -135,6 +135,21 @@ describe('workflow (real Postgres + NATS)', () => {
     const votes = await db().execute(sql`SELECT actual_actor_id, represented_officer_id, delegation_id, district_id, revision_no, rule_version FROM stage_votes WHERE batch_id = ${batchId} ORDER BY created_at`);
     expect(votes.rows[1]).toMatchObject({ actual_actor_id: OFFICER_OTHER.sub, represented_officer_id: OFFICER_2.sub, delegation_id: d.body.id, district_id: 'district-1', revision_no: 1, rule_version: 3 });
     await svc.call('DELETE', `/delegations/${d.body.id}`, { token: tok(OFFICER_2) });
+  });
+
+  it('clock skew: a delegation that "starts now" is active immediately even if the app server clock runs ahead of the database', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 60_000); // the service process thinks it is a minute later than Postgres does
+    try {
+      const d = await svc.call('POST', '/delegations', { token: tok(OFFICER_3), body: { delegateId: OFFICER_OTHER.sub, endsAt: new Date(Date.now() + 3600_000).toISOString() } });
+      expect(d.status).toBe(201);
+      const { stageId } = await submitRevision();
+      const r = await decide(OFFICER_OTHER, stageId, { decision: 'APPROVE', onBehalfOf: OFFICER_3.sub });
+      expect(r.status).toBe(200);
+      await svc.call('DELETE', `/delegations/${d.body.id}`, { token: tok(OFFICER_3) });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('T-11: expired and revoked delegations cannot be used (checked at action time)', async () => {
