@@ -211,6 +211,21 @@ services:
       WHATSAPP_TTL_SEC: "60"
       SMS_TTL_SEC: "300"
 
+  partner:
+    <<: *node-service
+    build: { context: ., args: { SERVICE: services/partner } }
+    environment:
+      <<: *node-env
+      OTEL_SERVICE_NAME: partner
+      DATABASE_URL: postgres://partner_app:partner_app_devsecret@postgres:5432/partner
+      DATABASE_OWNER_URL: postgres://partner_owner:partner_owner_devsecret@postgres:5432/partner
+      # 32 random bytes, base64. Dev value only: production reads it from the secret manager.
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-ZGV2LW9ubHktc2VjcmV0LWtleS0zMi1ieXRlcy0hISE=}
+      # The stand-in portals live on the internal network over http; only they are exempt.
+      WEBHOOK_ALLOWED_HOSTS: providers
+      WEBHOOK_BASE_BACKOFF_MS: "2000"
+      WEBHOOK_MAX_BACKOFF_MS: "60000"
+
   # ---------------------------------------------------------------- outside world (stand-ins)
   providers:
     build: { context: ., args: { SERVICE: stubs/providers } }
