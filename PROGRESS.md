@@ -34,7 +34,7 @@ directory, project `skillpass-verify`, new empty volumes, separate ports) so the
 | M-7 long: partner portal offline 1 hour, real wall clock (no controlled clock) | portal down **60.9 minutes; 64 delivery attempts**; delivered once, signature verified |
 | N-4 stale-VALID window (10 revocations, compose stack) | revoke → REVOKED in **5–15 ms (median 8)**; 8 of 10 samples saw 1–2 stale VALID answers inside that window. Documented open gap; `?consistency=strong` closes it (tested) |
 | Intermittent workflow failure (3 tests, once, full run) | root cause: delegation start used the app clock vs DB-clock checks. Fixed; regression test sets the app clock 60 s ahead (403 before fix, 200 after) |
-| Video rehearsal (`docs/VIDEO_SCRIPT.md`) on the isolated stack | approve ×3 → 4 certificates active in 0.5 s → VALID; workflow stopped → queue 502, verify still VALID; workflow restored in 2.5 s |
+| Walkthrough rehearsal on the isolated stack | approve ×3 → 4 certificates active in 0.5 s → VALID; workflow stopped → queue 502, verify still VALID; workflow restored in 2.5 s |
 | Earlier: fresh clone → demo seed → `pnpm test` (before today's later changes) | 93/93 passed |
 
 ## Open items
