@@ -60,6 +60,17 @@ components:
       name: x-internal-token
       description: Shared secret for service-to-service endpoints. These paths are blocked at the gateway (404).
   parameters:
+    Consistency:
+      name: consistency
+      in: query
+      required: false
+      description: |
+        Omit for the default bounded-staleness mode: positive answers come from the verification
+        projection, which can lag a revocation by milliseconds (never more than 30 s).
+        `strong` confirms every VALID / NOT_FOUND answer with the certificate registry before
+        returning it. A revocation is reflected the instant it commits, and the answer is
+        UNVERIFIABLE if the registry cannot be reached.
+      schema: { type: string, enum: [strong] }
     Id:
       name: id
       in: path
@@ -766,7 +777,9 @@ paths:
       tags: [Verification (public)]
       summary: Check one certificate (no login; this is what the QR code opens)
       security: []
-      parameters: [{ name: number, in: path, required: true, schema: { type: string, example: SP-2026-7K3Q-M9XD-2HTA } }]
+      parameters:
+        - { name: number, in: path, required: true, schema: { type: string, example: SP-2026-7K3Q-M9XD-2HTA } }
+        - $ref: '#/components/parameters/Consistency'
       responses:
         '200':
           description: Result (always 200 when the verification store is reachable; status tells the answer)
@@ -786,6 +799,7 @@ paths:
     post:
       tags: [Partner API]
       summary: Check up to 1,000 certificates in one request
+      parameters: [{ $ref: '#/components/parameters/Consistency' }]
       description: |
         Quota cost = number of certificates. Sending the name you hold returns `nameMatch` without
         revealing ours. Checked certificates are remembered so you receive a webhook if one is later
