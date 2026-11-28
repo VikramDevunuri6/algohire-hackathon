@@ -195,6 +195,22 @@ services:
       <<: *node-deps
       redis: { condition: service_healthy }
 
+  notification:
+    <<: *node-service
+    build: { context: ., args: { SERVICE: services/notification } }
+    environment:
+      <<: *node-env
+      OTEL_SERVICE_NAME: notification
+      DATABASE_URL: postgres://notification_app:notification_app_devsecret@postgres:5432/notification
+      DATABASE_OWNER_URL: postgres://notification_owner:notification_owner_devsecret@postgres:5432/notification
+      WHATSAPP_PROVIDER_URL: http://providers:4000
+      SMS_PROVIDER_URL: http://providers:4000
+      CALLBACK_BASE_URL: http://notification:3000
+      CALLBACK_TOKEN: ${CALLBACK_TOKEN:-dev-callback-token-change-me}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      WHATSAPP_TTL_SEC: "60"
+      SMS_TTL_SEC: "300"
+
   # ---------------------------------------------------------------- outside world (stand-ins)
   providers:
     build: { context: ., args: { SERVICE: stubs/providers } }

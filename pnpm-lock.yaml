@@ -206,6 +206,34 @@ importers:
         specifier: ^5.0.6
         version: 5.0.6
 
+  services/notification:
+    dependencies:
+      '@opentelemetry/auto-instrumentations-node':
+        specifier: ^0.83.1
+        version: 0.83.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))
+      '@skillpass/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      csv-parse:
+        specifier: ^7.0.3
+        version: 7.0.3
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
+      express:
+        specifier: ^5.3.0
+        version: 5.3.0
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/express':
+        specifier: ^5.0.6
+        version: 5.0.6
+
   services/verification:
     dependencies:
       '@opentelemetry/auto-instrumentations-node':
@@ -289,6 +317,9 @@ importers:
       '@skillpass/shared':
         specifier: workspace:*
         version: link:../packages/shared
+      express:
+        specifier: ^5.3.0
+        version: 5.3.0
       jose:
         specifier: ^6.2.18
         version: 6.2.18
