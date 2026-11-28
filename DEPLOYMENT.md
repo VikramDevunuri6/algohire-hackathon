@@ -90,8 +90,12 @@ It does simple ordered upserts: thousands per second on one connection, far abov
 - every service: outbox lag (oldest unpublished row) and JetStream consumer pending.
 
 **What limits throughput at peak (in order):**
-1. **PDF rendering CPU.** ~60–100 ms per certificate on 1 vCPU, so 60,000 PDFs ≈ 1.5 vCPU-hours. With
-   8 worker tasks (1 vCPU) the backlog clears in ~10–15 minutes, not an hour.
+1. **Per-job I/O latency in the issuance worker.** Measured locally: rendering costs **3.4 ms and
+   5 KB per certificate** (a branded production template with logo and fonts might be 50–100 KB
+   and 20–30 ms). The S3 PUT (~20–50 ms) and the commit transaction dominate, at roughly 50–80 ms
+   per job. A worker processes its claimed jobs one after another, so that is ~15–20 jobs/s per
+   worker. **4 worker tasks clear 60,000 in about 15 minutes.** Workers scale out freely
+   (SKIP LOCKED + fencing).
 2. **WhatsApp BSP throughput tier.** Typically 80+ messages/s per number; 17/s is well within it.
    Messages beyond the tier queue in `deliveries`, not in memory.
 3. **Journal append serialization** (one row lock). Each lifecycle transaction holds it for a few
@@ -101,7 +105,7 @@ It does simple ordered upserts: thousands per second on one connection, far abov
 **How the backlog is cleared:** approvals only enqueue work (outbox + jobs) and return at once.
 Workers drain `issuance_jobs` oldest-first, and notification drains deliveries as certificates
 activate. Scaling out drains faster; nothing in the path holds a user request. Results-day runbook:
-pre-scale workers to 8 and notification to 4 an hour before publication.
+pre-scale workers to 4 and notification to 4 an hour before publication.
 
 ## 5. Failure handling
 
@@ -174,7 +178,7 @@ pre-scale workers to 8 and notification to 4 an hour before publication.
 | RDS shared | db.t4g.large Multi-AZ, 5 databases | 230 |
 | ElastiCache Redis | cache.t4g.medium ×2 | 100 |
 | NATS JetStream | 3× t4g.medium + EBS | 110 |
-| S3 + KMS | ~150 K certificates/year × 150 KB, requests | 15 |
+| S3 + KMS | ~150 K certificates/year × ≤ 100 KB, requests | 10 |
 | ALB, CloudFront, WAF, NAT gateway | | 180 |
 | Observability (Grafana Cloud / CloudWatch) | traces sampled at 20 %, 30-day logs | 200 |
 | Secrets Manager, backups, data transfer | | 60 |
