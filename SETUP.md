@@ -49,8 +49,10 @@ docker compose ps                     # every service "healthy"; demo-seed "Exit
 | `centre-a` | Training centre | Sunrise Skills Centre, district-1 |
 | `centre-b` | Training centre | Lakeview Training Institute, district-2 |
 
-Candidate login (`/candidate`): phone `+919900000001`, date of birth `2000-01-15`. The OTP arrives
-in the SMS stand-in: open http://localhost:4000/_inbox?to=%2B919900000001.
+Candidate login (*Candidate sign in* tab): phone `+919900000001`, date of birth `15/01/2000` (the
+date box shows day/month/year). With `DEMO_MODE=true` (default in compose) a **Demo: pick a
+candidate** dropdown fills these in, and the code is shown on screen after *Send code*. Otherwise
+the OTP arrives in the SMS stand-in: open http://localhost:4000/_inbox?to=%2B919900000001.
 
 ### What the demo data contains
 * ELEC-101 with two rule versions (theory pass mark raised 40 → 45), and SOLAR-201.

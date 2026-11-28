@@ -1,8 +1,10 @@
 # Requirements Traceability
 
 Every requirement from the brief and the review, where it is implemented, and the automated test
-that proves it. **Status reflects test runs on 2026-11-28**: 83/83 unit and integration tests and
-10/10 end-to-end tests passed (`pnpm test`, `pnpm test:e2e`). Abbreviations: `cert` =
+that proves it. **Status reflects the final run on 2026-11-28, on an isolated fresh clone**: 99 passed, 2 skipped, 0 failed
+(13 unit, 76 integration, 10 end-to-end). The 2 skipped are the opt-in full-length tests
+(`E2E_LONG=1`), which passed in their own runs: the 10-minute workflow outage and the 1-hour partner
+downtime. Observed figures are in PROGRESS.md. Abbreviations: `cert` =
 `services/certificate/test/integration/certificate.test.ts`, `wf` =
 `services/workflow/test/integration/workflow.test.ts`, `ver` =
 `services/verification/test/integration/verification.test.ts`, `notif` =
@@ -19,9 +21,9 @@ that proves it. **Status reflects test runs on 2026-11-28**: 83/83 unit and inte
 | M-2 | Pass mark raised; old decisions keep their rule; versions shown | immutable `rule_versions`; revision pins version on submit; `evaluations.rule_version_id`; votes record rule version | intake "M-2 + A-1", "A-1"; wf "N-7" | Verified |
 | M-3 | Two officers approve at once → one advance | stage row `FOR UPDATE` + vote + count + outbox in one transaction | wf "M-3 / T-4" (20 rounds), "M-3: three concurrent"; e2e-slice concurrent approvals | Verified (mutation-tested: without the lock the test fails) |
 | M-4 | 75 approved → exactly one certificate each, WhatsApp or SMS, unreliable providers | issuance per candidate + notification state machine | cert "M-4 / N-3"; notif "M-4" ×2, "chaos"; e2e-fail "M-4 + M-5" | Verified |
-| M-5 | Worker crashes halfway → no gaps, no duplicates | leases + fencing + deterministic PDF + single-transaction commit | cert "M-5" ×2, "T-5"; e2e-fail "M-4 + M-5" (real container kill) | Verified |
-| M-6 | Approvals down 10 min → verification correct, nothing lost | verification has no dependency on workflow; outbox keeps approvals | e2e-slice "M-6" (workflow stopped); ver "M-6 / T-1"; e2e-fail "T-1" | Verified (stopped for the test's duration, not 10 minutes) |
-| M-7 | Cancelled → invalid a minute later; every checking partner notified even if offline 1 h | revoke → journal → projector (fast path) and partner subscriptions → persistent webhook jobs (72 h) | ver "M-7"; ptn "M-7", "T-8" ×4; e2e-slice revoke; e2e-fail "M-7" | Verified (offline duration in tests is shorter than 1 h; retry window is 72 h) |
+| M-5 | Worker crashes halfway → no gaps, no duplicates | leases + fencing + deterministic PDF + single-transaction commit | cert "M-5" ×2, "T-5"; e2e-fail "M-4 + M-5 (deterministic)" (real container kill; at kill 10 ACTIVE / 65 PENDING / 10 leased; after restart 75/75/75 and 75 messages) | Verified |
+| M-6 | Approvals down 10 min → verification correct, nothing lost | verification has no dependency on workflow; outbox keeps approvals | e2e-slice "M-6" (workflow stopped); ver "M-6 / T-1"; e2e-fail "T-1"; **e2e long `workflow-outage.long`: workflow killed 10.2 min, 40/40 public+partner checks correct, pre-outage approval (event still in outbox) survived** | Verified at full length |
+| M-7 | Cancelled → invalid a minute later; every checking partner notified even if offline 1 h | revoke → journal → projector (fast path) and partner subscriptions → persistent webhook jobs (72 h) | ver "M-7"; ptn "M-7", "T-8" ×4; e2e-slice revoke; e2e-fail "M-7"; **e2e long `partner-downtime.long`: portal offline 60.9 min (real time), 64 attempts, signed webhook delivered once** | Verified at full length |
 | M-8 | Correction → new valid, old shows replaced pointing to new, history kept | PENDING replacement; atomic supersede + activate; corrections record | cert "M-8", "T-9"; ver "M-8" | Verified |
 | M-9 | Officer on leave → work moves or senior is told | SLA sweeper: delegate → colleague → escalate; `/stuck` | wf "M-9" ×2 | Verified |
 | M-10 | 1,000 numbers per request; over-limit slowed; others unaffected | bulk endpoint, weighted bucket, per-key isolation, bulkheads, separate replicas | ver "M-10"; ver "T-10" ×2 | Verified |
@@ -53,7 +55,7 @@ that proves it. **Status reflects test runs on 2026-11-28**: 83/83 unit and inte
 | T-8 | Revocation during partner verification | ptn "T-8" ×4 | Verified |
 | T-9 | Concurrent certificate replacements | cert "T-9", revoke-during-replacement | Verified |
 | T-10 | Redis restart with multiple instances | ver "T-10" ×2; e2e-fail "T-10" | Verified |
-| T-11 | Expired delegation | wf "T-11" | Verified |
+| T-11 | Expired delegation (and app/DB clock skew) | wf "T-11", "clock skew" | Verified |
 | T-12 | Unauthorized resource access | intake "T-12"; wf "N-1"; cert "N-6"; stream test; ptn API keys | Verified |
 | T-13 | Rebuild during live event processing | ver "M-11 / T-13" | Verified |
 | T-14 | Out-of-order / missing / delayed / duplicate events | ver "T-14"; intake "T-14"; ptn "delayed activation"; notif out-of-order | Verified |
@@ -71,7 +73,7 @@ that proves it. **Status reflects test runs on 2026-11-28**: 83/83 unit and inte
 | F-10 | Stuck items | `/stuck` in workflow, certificate, notification; DEAD webhooks in partner | wf "M-9"; ptn DEAD |
 | F-11 | Certificates with PDF + QR | certificate worker | cert suite |
 | F-12 | WhatsApp → SMS | notification | notif suite |
-| F-13 | Candidate OTP, download, correction request | identity, certificate | cert "N-6", "M-8"; manual OTP check in SETUP.md (no automated test for OTP: see limitations) |
+| F-13 | Candidate OTP, download, correction request | identity, certificate | identity OTP tests (single use, no enumeration, DEMO_MODE on/off); cert "N-6", "M-8" |
 | F-14 | Correction decisions | certificate | cert "M-8" |
 | F-15 | Cancel | certificate | cert, ver, e2e |
 | F-16 | Public verify, QR | verification + web `/verify/:number` | ver "F-16" |

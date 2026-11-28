@@ -131,8 +131,10 @@ inbox and order by version, and the certificate journal by gapless position.
 
 ## 5. Tests
 
-**93 automated tests, all passing** (13 unit, 70 integration against real Postgres, NATS, Redis
-and S3, 10 end-to-end on the running stack that stop, kill and restart containers). The matrix
+**101 automated tests: 99 pass and 2 opt-in full-length tests pass in their own runs** (13 unit,
+76 integration against real Postgres, NATS, Redis and S3, 10 end-to-end on the running stack that
+stop, kill and restart containers, plus a 10-minute workflow outage and a 1-hour partner downtime on
+real time). Final run: an isolated fresh clone. The matrix
 from every brief requirement to its test is in
 [docs/REQUIREMENTS_TRACEABILITY.md](docs/REQUIREMENTS_TRACEABILITY.md); the approach is in
 [docs/TEST_STRATEGY.md](docs/TEST_STRATEGY.md).
@@ -195,8 +197,10 @@ Being explicit about what is **not** done or not proven:
   before expiry (8 h staff / 30 min candidate).
 * **Provider callbacks** are authenticated with a URL token, not provider signatures.
 * **CSV only** (no XLSX). Phones are stored unencrypted at the column level.
-* **Not covered by automated tests:** the UI, and the OTP login flow (checked manually; see
-  SETUP.md).
+* **Not covered by automated tests:** the UI (checked visually in a headless browser).
+* **`DEMO_MODE`** (on in docker-compose for local demos) shows the candidate OTP on screen and lists
+  candidates for a picker. It must be off in production: it defeats OTP and reveals who is
+  registered.
 * **No committed load test.** The DEPLOYMENT.md capacity numbers come from one local measurement
   (PDF render 3.4 ms, 5 KB) plus estimated I/O latencies, not from a full-scale run.
 * **A webhook is created only for partners whose check reached the partner service.** If

@@ -22,11 +22,11 @@
 
 ## Layers
 
-| Layer | Command | What | Count (2026-11-28) |
+| Layer | Command | What | Count (final run, 2026-11-28) |
 |---|---|---|---|
 | Unit | `pnpm test:unit` | rule evaluation, CSV validation, phone normalization | 13 |
-| Integration | `pnpm test:integration` (needs `pnpm infra:up`) | each service in-process over HTTP against real infrastructure; cross-service consistency (certificate + verification together) | 70 |
-| End-to-end | `pnpm test:e2e` (needs the full stack: `docker compose up -d`) | through the gateway, against the containers; stops, kills and restarts services | 10 |
+| Integration | `pnpm test:integration` (needs `pnpm infra:up`) | each service in-process over HTTP against real infrastructure; cross-service consistency (certificate + verification together) | 76 |
+| End-to-end | `pnpm test:e2e` (needs the full stack: `docker compose up -d`) | through the gateway, against the containers; stops, kills and restarts services | 10 (+2 opt-in long tests: 10-minute outage, 1-hour partner downtime, `E2E_LONG=1`) |
 
 ## Failure scenarios covered
 
@@ -48,7 +48,6 @@
 ## Known gaps
 
 * The UI has no automated tests (it is deliberately thin; all rules are enforced server side).
-* The OTP flow is checked manually (SETUP.md) and through code review, not by an automated test.
 * No load test is committed. The DEPLOYMENT.md capacity figures are estimates.
-* The "10 minutes" / "1 hour" durations in M-6 and M-7 are compressed to seconds in tests. The
-  mechanisms (outbox retention, 72 h webhook retries) do not depend on duration.
+* The regular suite compresses the M-6/M-7 durations to seconds; the opt-in long tests run them at
+  full length on real time (10.2 minutes, 60.9 minutes) and passed.
