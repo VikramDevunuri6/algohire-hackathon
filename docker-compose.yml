@@ -239,6 +239,24 @@ services:
     ports: ["8080:8080"]
     restart: unless-stopped
 
+  # One-shot: loads demo data through the public APIs once everything is healthy (idempotent).
+  demo-seed:
+    build: { context: ., args: { SERVICE: scripts } }
+    environment:
+      GATEWAY_URL: http://gateway:8080
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-skillpass-demo}
+    command: ["node", "--import", "tsx", "src/main.ts"]
+    restart: "no"
+    depends_on:
+      gateway: { condition: service_started }
+      identity: { condition: service_healthy }
+      intake: { condition: service_healthy }
+      workflow: { condition: service_healthy }
+      certificate: { condition: service_healthy }
+      partner: { condition: service_healthy }
+      notification: { condition: service_healthy }
+      verification-public: { condition: service_healthy }
+
 volumes:
   pgdata:
   natsdata:

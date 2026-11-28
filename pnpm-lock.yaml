@@ -107,6 +107,19 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  scripts:
+    dependencies:
+      '@opentelemetry/auto-instrumentations-node':
+        specifier: ^0.83.1
+        version: 0.83.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+
   services/certificate:
     dependencies:
       '@aws-sdk/client-s3':

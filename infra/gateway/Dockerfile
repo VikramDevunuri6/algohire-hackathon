@@ -6,6 +6,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc tsconfig.base.json .
 COPY packages ./packages
 COPY services ./services
 COPY stubs ./stubs
+COPY scripts ./scripts
 COPY tests/package.json ./tests/package.json
 COPY web ./web
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile --filter "{./web}..."

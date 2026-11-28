@@ -4,3 +4,4 @@ packages:
   - "stubs/*"
   - "web"
   - "tests"
+  - "scripts"

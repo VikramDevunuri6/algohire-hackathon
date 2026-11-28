@@ -1,0 +1,16 @@
+{
+  "name": "@skillpass/scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "seed": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@opentelemetry/auto-instrumentations-node": "^0.83.1",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}
