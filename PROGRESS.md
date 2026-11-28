@@ -27,7 +27,7 @@ disabled to make a build pass.
 | 2026-11-28 | `pnpm test:e2e` (slice + failures) | 10/10 passed |
 | 2026-11-28 | `pnpm typecheck`, `pnpm lint` | clean |
 | 2026-11-28 | Demo seed on the running stack; candidate OTP login; WhatsApp message received once | OK (manual) |
-| 2026-11-28 | Fresh clone → `docker compose up --build` → demo seed → tests | see the entry below |
+| 2026-11-28 | Fresh `git clone` into an empty directory, new Docker volumes (`COMPOSE_PROJECT_NAME=fresh`): `docker compose up --build -d` → demo seed exited 0 → `pnpm install --frozen-lockfile` → `pnpm typecheck` (0 errors) → `pnpm lint` (0 errors) → `pnpm test` | **12 files, 93/93 tests passed** (unit, integration and e2e) |
 
 ## Open items
 See README §8 (known limitations and next steps).
