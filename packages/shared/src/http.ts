@@ -47,7 +47,6 @@ export function mountReadiness(app: Express, checks: HealthCheck[]): void {
 
 /** Final error handler: AppError → its status, validation → 400, everything else → 500 without internals. */
 export function errorHandler(log: Logger) {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   return (err: unknown, req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {
       res.status(400).json({ error: { code: 'VALIDATION_FAILED', message: 'Invalid request', details: err.issues } });

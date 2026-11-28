@@ -1,1 +1,1 @@
-{ "name": "@skillpass/tests", "private": true, "type": "module", "dependencies": { "@skillpass/shared": "workspace:*" } }
+{"name":"@skillpass/tests","private":true,"type":"module","dependencies":{"@skillpass/shared":"workspace:*","jose":"^6.2.18"}}

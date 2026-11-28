@@ -13,3 +13,4 @@ export * from './messaging/tables.js';
 export * from './messaging/bus.js';
 export * from './messaging/outbox.js';
 export * from './messaging/inbox.js';
+export * from './service.js';
