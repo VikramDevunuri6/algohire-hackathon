@@ -1,0 +1,102 @@
+# SkillPass: `docker compose up --build` starts everything (infra, services, stubs, web).
+name: skillpass
+
+x-node-service: &node-service
+  restart: unless-stopped
+  environment: &node-env
+    NODE_ENV: production
+    LOG_LEVEL: info
+    NATS_URL: nats://nats:4222
+    REDIS_URL: redis://redis:6379
+    JWT_PUBLIC_KEY_FILE: /run/keys/public/jwt.pub.pem
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    OTEL_TRACES_EXPORTER: otlp
+    OTEL_METRICS_EXPORTER: none
+    OTEL_LOGS_EXPORTER: none
+    OTEL_NODE_ENABLED_INSTRUMENTATIONS: http,express,pg,ioredis
+  volumes:
+    - jwt-public:/run/keys/public:ro
+  depends_on: &node-deps
+    postgres: { condition: service_healthy }
+    nats: { condition: service_healthy }
+    keys: { condition: service_completed_successfully }
+
+services:
+  # ---------------------------------------------------------------- infrastructure
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      SERVICE_DB_SECRET: devsecret
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    ports: ["5432:5432"]
+    command: ["postgres", "-c", "max_connections=300"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres && psql -U postgres -lqt | grep -q partner"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes: [natsdata:/data]
+    ports: ["4222:4222", "8222:8222"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8222/healthz?js-enabled-only=true | grep -q ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  s3:
+    # S3-compatible object store (SeaweedFS). Code uses the AWS S3 SDK, so production points at AWS S3.
+    image: chrislusf/seaweedfs:3.97
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-master.volumeSizeLimitMB=256", "-volume.max=0"]
+    volumes:
+      - s3data:/data
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    ports: ["8333:8333"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/status >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      retries: 40
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686", "4318:4318"]
+
+  keys:
+    # One-shot: generates the RS256 key pair on first start (dev only; production uses a secret manager).
+    image: node:22-alpine
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -f /keys/private/jwt.pem ]; then
+          node -e "const c=require('crypto');const k=c.generateKeyPairSync('rsa',{modulusLength:2048});require('fs').writeFileSync('/keys/private/jwt.pem',k.privateKey.export({type:'pkcs8',format:'pem'}));require('fs').writeFileSync('/keys/public/jwt.pub.pem',k.publicKey.export({type:'spki',format:'pem'}));"
+          echo generated
+        fi
+    volumes:
+      - jwt-private:/keys/private
+      - jwt-public:/keys/public
+
+volumes:
+  pgdata:
+  natsdata:
+  s3data:
+  jwt-private:
+  jwt-public:

@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "certificate-service",
+      "credentials": [{ "accessKey": "skillpass", "secretKey": "skillpass-dev-secret" }],
+      "actions": ["Read", "Write", "List", "Tagging", "Admin"]
+    }
+  ]
+}

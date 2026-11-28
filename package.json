@@ -1,0 +1,37 @@
+{
+  "name": "skillpass",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --parallel run typecheck",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "vitest run --project e2e",
+    "infra:up": "docker compose up -d postgres nats redis minio jaeger",
+    "up": "docker compose up --build -d",
+    "down": "docker compose down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@types/pg": "^8.23.1",
+    "drizzle-orm": "^0.45.4",
+    "nats": "^2.29.3",
+    "pg": "^8.23.1"
+  }
+}
