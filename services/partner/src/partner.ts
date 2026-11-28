@@ -250,7 +250,7 @@ export class PartnerService {
     if (!job || job.status !== 'PENDING') return 'SKIPPED';
     const [p] = await this.db.select().from(partners).where(eq(partners.id, job.partnerId));
     let statusCode: number | null = null;
-    let error: string | null = null;
+    let error: string;
     try {
       if (!p?.active || !p.webhookUrl) throw new Error('partner has no active webhook endpoint');
       const url = this.validateWebhookUrl(p.webhookUrl);
