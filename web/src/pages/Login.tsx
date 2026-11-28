@@ -60,7 +60,7 @@ export function StaffLogin() {
         </select>
         {choice === OTHER && <input placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} />}
         <input placeholder="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button disabled={a.busy || !username}>Log in</button>
+        <button className="btn-primary btn-lg" disabled={a.busy || !username}>Sign in</button>
       </form>
       {a.view}
       <small>Pick a demo user: the demo password ({DEMO_PASSWORD}) is filled in for you.</small>
@@ -92,7 +92,7 @@ export function CandidateLogin() {
           <label>
             Date of birth <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
           </label>
-          <button disabled={a.busy}>Send code</button>
+          <button className="btn-primary" disabled={a.busy}>Send code</button>
         </form>
       ) : (
         <form
@@ -109,7 +109,7 @@ export function CandidateLogin() {
         >
           <span>If your details match, a 6-digit code was sent by SMS.</span>
           <input placeholder="123456" value={code} onChange={(e) => setCode(e.target.value)} maxLength={6} />
-          <button disabled={a.busy}>Verify</button>
+          <button className="btn-primary" disabled={a.busy}>Verify</button>
           <button type="button" onClick={() => setChallengeId(undefined)}>Start over</button>
         </form>
       )}

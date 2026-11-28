@@ -3,7 +3,7 @@ import { getSession, logout, onSessionChange, type User } from './auth';
 import { useLive } from './live';
 import { Batch, Batches } from './pages/Batches';
 import { MyCertificates } from './pages/Candidate';
-import { CandidateLogin, StaffLogin } from './pages/Login';
+import { Landing } from './pages/Landing';
 import { Delegations, Queue, Stage } from './pages/Queue';
 import { Corrections, Courses, Partners, Stuck } from './pages/State';
 import { reloaders } from './pages/ui';
@@ -67,20 +67,14 @@ export function App() {
   // Public pages work without a session: QR codes point at /verify/<number>.
   const verifyMatch = /^\/verify\/([^/]+)/.exec(path);
   let body;
-  if (verifyMatch) body = <Verify initial={decodeURIComponent(verifyMatch[1]!)} />;
-  else if (!session) body = path.startsWith('/candidate') ? <CandidateLogin /> : (
-      <>
-        <Verify />
-        <StaffLogin />
-        <p><a href="/candidate">Candidate? Log in with your phone</a></p>
-      </>
-    );
+  if (verifyMatch) body = <div className="narrow"><Verify initial={decodeURIComponent(verifyMatch[1]!)} /></div>;
+  else if (!session) body = <Landing tab={path.startsWith('/candidate') ? 'candidate' : 'staff'} />;
   else body = <Staff user={session.user} route={route} />;
 
   return (
     <>
       <header>
-        <a href="/"><b>SkillPass</b></a>
+        <a href="/" className="brand"><span className="brand-mark">SP</span><b>SkillPass</b></a>
         {session && !verifyMatch && NAV[session.user.role].map(([href, label]) => <a key={href} href={href}>{label}</a>)}
         <span className="spacer" />
         {session && (
@@ -91,7 +85,7 @@ export function App() {
           </>
         )}
       </header>
-      <main>{body}</main>
+      <main className={!session && !verifyMatch ? 'main-landing' : ''}>{body}</main>
     </>
   );
 }

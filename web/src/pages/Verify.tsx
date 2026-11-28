@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { errMsg } from '../api';
-import { Badge } from './ui';
 
 interface Result {
   number: string;
@@ -42,45 +41,49 @@ export function Verify({ initial }: { initial?: string }) {
     if (initial) void check(initial);
   }, [initial]);
 
+  const icon: Record<string, string> = { VALID: '✓', REVOKED: '✕', SUPERSEDED: '↻', NOT_FOUND: '?', UNVERIFIABLE: '…', INVALID_FORMAT: '!' };
+  const title: Record<string, string> = { VALID: 'Genuine certificate', REVOKED: 'Certificate cancelled', SUPERSEDED: 'Certificate replaced', NOT_FOUND: 'Not found', UNVERIFIABLE: 'Cannot confirm right now', INVALID_FORMAT: 'Invalid number' };
+
   return (
-    <section>
+    <section className="verify-card">
+      <div className="card-eyebrow">Public verification · no login needed</div>
       <h2>Verify a certificate</h2>
+      <p className="muted">Enter the number printed on the certificate, or scan its QR code.</p>
       <form
-        className="row"
+        className="verify-form"
         onSubmit={(e) => {
           e.preventDefault();
           void check(number);
         }}
       >
-        <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="SP-2026-XXXX-XXXX-XXXX" size={28} />
-        <button>Check</button>
+        <input className="input-lg mono" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="SP-2026-XXXX-XXXX-XXXX" aria-label="Certificate number" />
+        <button className="btn-primary btn-lg" disabled={!number.trim()}>Verify</button>
       </form>
       {error && <p className="error">{error}</p>}
       {result && (
-        <div>
-          <h3>
-            {result.number} <Badge s={result.status} />
-          </h3>
-          <p>{EXPLAIN[result.status] ?? result.status}</p>
-          {result.certificate && (
-            <table>
-              <tbody>
-                <tr><th>Holder</th><td>{result.certificate.holderName}</td></tr>
-                <tr><th>Course</th><td>{result.certificate.courseTitle}</td></tr>
-                <tr><th>Issued</th><td>{result.certificate.issuedAt.slice(0, 10)}</td></tr>
-              </tbody>
-            </table>
-          )}
-          {result.replacedBy && (
-            <p>
-              Replaced by <a href={`/verify/${result.replacedBy}`}>{result.replacedBy}</a>
-            </p>
-          )}
-          {result.retryAfterSeconds && <p><small>Retry in about {result.retryAfterSeconds}s.</small></p>}
-          {result.dataAsOf && <p><small>Data confirmed current as of {new Date(result.dataAsOf).toLocaleString()}</small></p>}
+        <div className={`verify-result ${result.status}`}>
+          <div className="verify-icon">{icon[result.status] ?? '•'}</div>
+          <div className="verify-body">
+            <div className="verify-title">{title[result.status] ?? result.status}</div>
+            <div className="verify-number mono">{result.number}</div>
+            <p>{EXPLAIN[result.status] ?? result.status}</p>
+            {result.certificate && (
+              <dl className="facts compact">
+                <div><dt>Holder</dt><dd>{result.certificate.holderName}</dd></div>
+                <div><dt>Course</dt><dd>{result.certificate.courseTitle}</dd></div>
+                <div><dt>Issued</dt><dd>{result.certificate.issuedAt.slice(0, 10)}</dd></div>
+              </dl>
+            )}
+            {result.replacedBy && (
+              <p>
+                Replaced by <a className="mono" href={`/verify/${result.replacedBy}`}>{result.replacedBy}</a>
+              </p>
+            )}
+            {result.retryAfterSeconds && <small>Retry in about {result.retryAfterSeconds}s.</small>}
+            {result.dataAsOf && <small className="block">Checked against live records · {new Date(result.dataAsOf).toLocaleString()}</small>}
+          </div>
         </div>
       )}
     </section>
   );
 }
-
