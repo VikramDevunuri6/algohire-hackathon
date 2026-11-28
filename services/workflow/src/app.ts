@@ -11,6 +11,7 @@ import {
   type ServiceContext,
   type ServiceParts,
 } from '@skillpass/shared';
+import { EventStream } from './stream.js';
 import { DEFAULT_CONFIG, WorkflowService, type RevisionSubmitted, type WorkflowConfig } from './workflow.js';
 
 const CONSUMER = 'workflow';
@@ -18,12 +19,16 @@ const CONSUMER = 'workflow';
 export async function buildWorkflow(
   ctx: ServiceContext,
   opts: { config?: WorkflowConfig; sweepIntervalMs?: number } = {},
-): Promise<ServiceParts & { service: WorkflowService }> {
+): Promise<ServiceParts & { service: WorkflowService; stream: EventStream }> {
   const { database, log, bus, relay } = ctx;
   const service = new WorkflowService(database.db, opts.config ?? DEFAULT_CONFIG, () => relay.kick());
   const app = createHttpApp(log);
   const auth = authenticate(ctx.publicKey);
   const uuid = z.string().uuid();
+  const stream = new EventStream(bus, log);
+
+  // Live updates for every role (SSE). EventSource cannot send headers, hence the query token.
+  app.get('/stream', authenticate(ctx.publicKey, { allowQueryToken: true }), stream.handler);
 
   app.get('/queue', auth, async (req, res) => {
     res.json(await service.queue(principal(req)));
@@ -68,7 +73,9 @@ export async function buildWorkflow(
   return {
     app,
     service,
+    stream,
     start() {
+      stream.start();
       bus.consume({ durable: CONSUMER, stream: 'INTAKE', subjects: ['sp.intake.revision.submitted'] }, async (e) => {
         if (await handleOnce(database.db, CONSUMER, e, (tx) => service.onRevisionSubmitted(tx, e as EventEnvelope<RevisionSubmitted>))) relay.kick();
       }, deadLetter);
@@ -91,6 +98,7 @@ export async function buildWorkflow(
     },
     async stop() {
       clearTimeout(sweepTimer);
+      stream.stop();
     },
   };
 }
