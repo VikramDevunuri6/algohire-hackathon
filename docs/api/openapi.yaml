@@ -1,0 +1,871 @@
+openapi: 3.1.0
+info:
+  title: SkillPass API
+  version: 1.0.0
+  description: |
+    Public, staff, candidate and partner APIs of SkillPass, as routed by the gateway
+    (`infra/gateway/nginx.conf`). Every service verifies the JWT itself (RS256, issued by identity);
+    the gateway only routes and limits body sizes.
+
+    **Errors** use one envelope: `{ "error": { "code": "...", "message": "...", "details": ... } }`.
+    Common codes: `VALIDATION_FAILED` (400), `MALFORMED_JSON` (400), `UNAUTHENTICATED` (401),
+    `FORBIDDEN` (403), `NOT_FOUND` (404 – also returned for resources outside your scope, so their
+    existence is not revealed), `PAYLOAD_TOO_LARGE` (413), `INTERNAL` (500).
+
+    **Rate limits**
+    - Partner API: weighted token bucket per API key. Cost = number of certificates in the request.
+      Default burst 5,000, refill 50 lookups/s (configurable per key); max 1,000 certificates per
+      request. Over the limit → `429 RATE_LIMITED` with `Retry-After`. If Redis is unavailable each
+      replica enforces only its share of the limit and requests above 100 certificates get
+      `429 DEGRADED_LIMIT`.
+    - Public verification: token bucket per client IP (burst 30, 1/s) → `429 RATE_LIMITED`.
+    - Bulkheads: verification bounds concurrent work (public 32, partner 8 in flight per replica);
+      when full → `503 BUSY` with `Retry-After: 1`.
+
+    **Event catalogue**: see `docs/EVENTS.md`. **Webhooks**: see `docs/api/WEBHOOKS.md`.
+servers:
+  - url: http://localhost:8080
+    description: Local gateway (docker compose)
+tags:
+  - name: Identity
+  - name: Intake
+  - name: Workflow
+  - name: Certificates
+  - name: Notifications
+  - name: Partners (admin)
+  - name: Verification (public)
+  - name: Partner API
+  - name: Internal (service-to-service, not routed by the gateway)
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT (RS256)
+      description: |
+        Obtained from `/api/identity/auth/login` (staff, 8 h) or `/api/identity/auth/candidate/verify`
+        (candidates, 30 min). Claims: `sub`, `role` (CENTRE, DISTRICT_OFFICER, QUALITY, STATE, CANDIDATE),
+        `name`, `districtId`, `centreId`, `candidateId`.
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Partner key `spk_<keyId>_<secret>`, issued by the state office. Only a SHA-256 of the secret is stored.
+    internalToken:
+      type: apiKey
+      in: header
+      name: x-internal-token
+      description: Shared secret for service-to-service endpoints. These paths are blocked at the gateway (404).
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error400:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: VALIDATION_FAILED, message: Invalid request, details: [{ path: [title], message: Too small }] } }
+    Error401:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: UNAUTHENTICATED, message: Invalid or expired token } }
+    Error403:
+      description: Role or scope does not allow this action
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: FORBIDDEN, message: Requires role STATE } }
+    Error404:
+      description: Not found (or outside your scope)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: NOT_FOUND, message: Batch not found } }
+    Error409:
+      description: Conflict with the current state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+    Principal:
+      type: object
+      properties:
+        sub: { type: string }
+        role: { type: string, enum: [CENTRE, DISTRICT_OFFICER, QUALITY, STATE, CANDIDATE] }
+        name: { type: string }
+        districtId: { type: string }
+        centreId: { type: string }
+        candidateId: { type: string, format: uuid }
+    TokenResponse:
+      type: object
+      properties:
+        token: { type: string }
+        user: { $ref: '#/components/schemas/Principal' }
+        expiresIn: { type: integer, description: seconds }
+    RuleSet:
+      type: object
+      required: [minAttendancePct, components]
+      properties:
+        minAttendancePct: { type: number, minimum: 0, maximum: 100 }
+        components:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            type: object
+            required: [key, label, maxMarks, minMarks]
+            properties:
+              key: { type: string, pattern: '^[a-z][a-z0-9_]{1,30}$' }
+              label: { type: string }
+              maxMarks: { type: number }
+              minMarks: { type: number }
+              required: { type: boolean, default: true }
+        minTotalPct: { type: number, minimum: 0, maximum: 100 }
+      example:
+        minAttendancePct: 75
+        components:
+          - { key: theory, label: Theory, maxMarks: 100, minMarks: 40, required: true }
+          - { key: practical, label: Practical, maxMarks: 100, minMarks: 50, required: true }
+    RuleVersion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        courseId: { type: string, format: uuid }
+        version: { type: integer }
+        rules: { $ref: '#/components/schemas/RuleSet' }
+        note: { type: [string, 'null'] }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+    Batch:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        centreId: { type: string }
+        districtId: { type: string }
+        courseId: { type: string, format: uuid }
+        title: { type: string }
+        status: { type: string, enum: [DRAFT, IN_REVIEW, RETURNED, APPROVED, REJECTED] }
+        currentRevision: { type: integer }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+    Criterion:
+      type: object
+      properties:
+        criterion: { type: string, example: attendance }
+        required: { type: string, example: '>= 75%' }
+        actual: { type: string, example: 82% }
+        passed: { type: boolean }
+    Decision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, RETURN, REJECT] }
+        reason: { type: string, maxLength: 1000, description: Required (≥5 chars) for RETURN and REJECT }
+        onBehalfOf: { type: string, description: Officer whose authority is used via an active delegation (district review only) }
+        overrides:
+          type: array
+          description: State office only, on APPROVE at STATE_REVIEW. Certify these ineligible candidates; reason ≥10 chars each.
+          items:
+            type: object
+            required: [candidateId, reason]
+            properties:
+              candidateId: { type: string, format: uuid }
+              reason: { type: string }
+    Certificate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: SP-2026-7K3Q-M9XD-2HTA }
+        status: { type: string, enum: [PENDING, ACTIVE, REVOKED, SUPERSEDED, VOID] }
+        version: { type: integer }
+        holderName: { type: string }
+        courseId: { type: string, format: uuid }
+        courseTitle: { type: string }
+        candidateId: { type: string, format: uuid }
+        batchId: { type: string, format: uuid }
+        revisionNo: { type: integer }
+        ruleVersion: { type: integer }
+        issuedAt: { type: string, format: date-time }
+        activatedAt: { type: [string, 'null'], format: date-time }
+        replacesId: { type: [string, 'null'], format: uuid }
+        supersededById: { type: [string, 'null'], format: uuid }
+        override: { type: [object, 'null'], properties: { by: { type: string }, reason: { type: string } } }
+        revoked: { type: [object, 'null'], properties: { by: { type: string }, reason: { type: string } } }
+    Correction:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        certificateId: { type: string, format: uuid }
+        candidateId: { type: string, format: uuid }
+        currentName: { type: string }
+        requestedName: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, COMPLETED, VOID] }
+        decidedBy: { type: [string, 'null'] }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        decisionReason: { type: [string, 'null'] }
+        replacementCertificateId: { type: [string, 'null'], format: uuid }
+    VerifyResult:
+      type: object
+      required: [number, status]
+      properties:
+        number: { type: string }
+        status:
+          type: string
+          enum: [VALID, REVOKED, SUPERSEDED, NOT_FOUND, UNVERIFIABLE, INVALID_FORMAT]
+          description: |
+            REVOKED/SUPERSEDED are always reported (terminal). VALID and NOT_FOUND are only reported
+            when the verification data was confirmed up to date within the freshness budget
+            (30 s); otherwise UNVERIFIABLE with retryAfterSeconds.
+        certificate:
+          type: object
+          properties:
+            holderName: { type: string, description: Masked, e.g. "R*** K****" }
+            courseTitle: { type: string }
+            issuedAt: { type: string, format: date-time }
+        replacedBy: { type: string, description: New certificate number (SUPERSEDED only) }
+        nameMatch: { type: boolean, description: Partner API only, when a name was sent }
+        retryAfterSeconds: { type: integer, description: UNVERIFIABLE only }
+    WebhookPayload:
+      type: object
+      properties:
+        id: { type: string, format: uuid, description: Event id (same as X-SkillPass-Event-Id) }
+        type: { type: string, enum: [certificate.revoked, certificate.replaced] }
+        occurredAt: { type: string, format: date-time }
+        data:
+          type: object
+          properties:
+            certificateNumber: { type: string }
+            status: { type: string, enum: [REVOKED, SUPERSEDED] }
+            version: { type: integer }
+            replacedBy: { type: string }
+      example:
+        id: 5d7f6c1e-3a1b-4b5e-9d0e-2f6b3f7e8a90
+        type: certificate.replaced
+        occurredAt: '2026-11-28T10:15:02.120Z'
+        data: { certificateNumber: SP-2026-7K3Q-M9XD-2HTA, status: SUPERSEDED, version: 2, replacedBy: SP-2026-Q1WE-8RTY-ZX3C }
+
+paths:
+  # ------------------------------------------------------------------ identity
+  /api/identity/auth/login:
+    post:
+      tags: [Identity]
+      summary: Staff login
+      security: []
+      description: Uniform error for unknown user / wrong password. 5 failures lock the account for 15 minutes (423 LOCKED).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string } } }
+            example: { username: officer1, password: skillpass-demo }
+      responses:
+        '200': { description: Logged in, content: { application/json: { schema: { $ref: '#/components/schemas/TokenResponse' } } } }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '423': { description: Locked, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { error: { code: LOCKED, message: Too many failed attempts; try again later } } } } }
+  /api/identity/auth/candidate/otp:
+    post:
+      tags: [Identity]
+      summary: Candidate OTP login – request a code by SMS
+      security: []
+      description: Always answers 202 the same way whether or not the candidate exists (no enumeration). At most 3 codes per 15 minutes per candidate; code valid 5 minutes, 5 attempts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [phone, dateOfBirth], properties: { phone: { type: string, pattern: '^\+91[6-9]\d{9}$' }, dateOfBirth: { type: string, format: date } } }
+            example: { phone: '+919900000001', dateOfBirth: '2000-01-15' }
+      responses:
+        '202':
+          description: Accepted
+          content: { application/json: { example: { challengeId: eed8bcec-2d6a-4dce-91cf-7d5318b7eba8, message: 'If the details match a registered candidate, a code has been sent by SMS.' } } }
+        '400': { $ref: '#/components/responses/Error400' }
+  /api/identity/auth/candidate/verify:
+    post:
+      tags: [Identity]
+      summary: Candidate OTP login – exchange the code for a token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [challengeId, code], properties: { challengeId: { type: string }, code: { type: string, pattern: '^\d{6}$' } } }
+            example: { challengeId: eed8bcec-2d6a-4dce-91cf-7d5318b7eba8, code: '478738' }
+      responses:
+        '200': { description: Token for role CANDIDATE, content: { application/json: { schema: { $ref: '#/components/schemas/TokenResponse' } } } }
+        '401': { description: Invalid or expired code, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/identity/me:
+    get:
+      tags: [Identity]
+      summary: The caller's identity (any role)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Principal' } } } }
+        '401': { $ref: '#/components/responses/Error401' }
+  /api/identity/users:
+    get:
+      tags: [Identity]
+      summary: List staff users (STATE)
+      responses:
+        '200': { description: OK, content: { application/json: { example: [{ id: u-officer-1, username: officer1, name: Kavitha Rao, role: DISTRICT_OFFICER, districtId: district-1, centreId: null, active: true }] } } }
+        '403': { $ref: '#/components/responses/Error403' }
+
+  # ------------------------------------------------------------------ intake
+  /api/intake/courses:
+    get:
+      tags: [Intake]
+      summary: List courses with their latest rule version (any role)
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { example: [{ id: 2f1c0b9e-4e3c-4a62-9f4e-7d9b2c3a1e55, code: ELEC-101, title: Electrician (Domestic), rule_version_id: 9a7e…, rule_version: 2, rules: { minAttendancePct: 75, components: [] } }] } }
+    post:
+      tags: [Intake]
+      summary: Create a course with its first rule version (STATE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, title, rules]
+              properties:
+                code: { type: string, pattern: '^[A-Z0-9-]{2,20}$' }
+                title: { type: string }
+                rules: { $ref: '#/components/schemas/RuleSet' }
+                note: { type: string }
+      responses:
+        '201': { description: Created (course + ruleVersion 1) }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '409': { description: COURSE_EXISTS, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/intake/courses/{id}/rules:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Intake]
+      summary: Rule version history, newest first (any role)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/RuleVersion' } } } } }
+    post:
+      tags: [Intake]
+      summary: Create a new immutable rule version (STATE)
+      description: Takes effect for revisions submitted afterwards. Already-submitted revisions keep the version they were judged by.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [rules], properties: { rules: { $ref: '#/components/schemas/RuleSet' }, note: { type: string } } }
+            example: { rules: { minAttendancePct: 75, components: [{ key: theory, label: Theory, maxMarks: 100, minMarks: 45 }] }, note: Theory pass mark raised to 45 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/RuleVersion' } } } }
+        '400': { $ref: '#/components/responses/Error400' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/intake/batches:
+    get:
+      tags: [Intake]
+      summary: List batches in the caller's scope (centre → own, officer → district, QUALITY/STATE → all)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Batch' } } } } }
+    post:
+      tags: [Intake]
+      summary: Create a batch (CENTRE); creates draft revision 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [courseId, title], properties: { courseId: { type: string, format: uuid }, title: { type: string } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Batch' } } } }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/intake/batches/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Intake]
+      summary: Batch with revisions and current revision's candidates, eligibility and reasons
+      description: 'For a DRAFT, eligibility is a preview against the current rules (`preview: true`); after submission it is the stored decision with the pinned rule version.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                batch: { id: 7c…, status: IN_REVIEW, currentRevision: 1 }
+                revisions: [{ revisionNo: 1, status: SUBMITTED, stage: DISTRICT_REVIEW, ruleVersionId: 9a7e… }]
+                current:
+                  revisionNo: 1
+                  preview: false
+                  ruleVersion: { id: 9a7e…, version: 2, rules: {} }
+                  candidates: [{ rowNo: 1, candidateId: 3b…, name: Asha Kumari, attendancePct: 88, marks: { theory: 72, practical: 81 }, qualified: true, reasons: [{ criterion: attendance, required: '>= 75%', actual: 88%, passed: true }], alreadyCertified: false }]
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/intake/batches/{id}/candidates:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Intake]
+      summary: Upload candidates as CSV into the draft revision (owning CENTRE)
+      description: |
+        Header: `id_type,id_number,name,phone,date_of_birth,attendance_pct,<one column per rule component>`.
+        Max 2 MB, 2,000 rows. The whole file is validated first; any problem → 422 with every
+        row/field error and nothing is saved. Values starting with = + - @ are rejected (formula injection).
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            example: |
+              id_type,id_number,name,phone,date_of_birth,attendance_pct,theory,practical
+              ENROLMENT,EN0001,Asha Kumari,9876543210,2001-04-10,90,70,80
+      responses:
+        '200': { description: Saved, content: { application/json: { example: { saved: 1, revisionNo: 1 } } } }
+        '409': { description: REVISION_NOT_EDITABLE, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: PAYLOAD_TOO_LARGE }
+        '415': { description: UNSUPPORTED_MEDIA_TYPE (send text/csv) }
+        '422':
+          description: INVALID_ROWS – nothing was saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: { code: INVALID_ROWS, message: '2 problem(s) found; nothing was saved', details: { errors: [{ row: 2, field: phone, message: Must be a valid Indian mobile number }, { row: 4, field: theory, message: Must be a number between 0 and 100 (or AB for absent) }] } } }
+  /api/intake/batches/{id}/submit:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Intake]
+      summary: Submit the draft revision (owning CENTRE); pins the current rule version
+      responses:
+        '200': { description: Submitted, content: { application/json: { example: { batchId: 7c…, revisionNo: 1, ruleVersion: 2, qualified: 4, total: 5 } } } }
+        '400': { description: EMPTY_BATCH }
+        '409': { description: ALREADY_SUBMITTED }
+  /api/intake/batches/{id}/revisions:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Intake]
+      summary: After a send-back, create revision n+1 as an editable copy (owning CENTRE)
+      responses:
+        '201': { description: Created, content: { application/json: { example: { batchId: 7c…, revisionNo: 2 } } } }
+        '409': { description: NOT_RETURNED }
+
+  # ------------------------------------------------------------------ workflow
+  /api/workflow/queue:
+    get:
+      tags: [Workflow]
+      summary: Open stages waiting for the caller
+      description: DISTRICT_OFFICER – district stages in own district or held by an active delegation, not yet voted by the caller; QUALITY – QUALITY_REVIEW; STATE – STATE_REVIEW.
+      responses:
+        '200': { description: OK, content: { application/json: { example: [{ id: 51…, batch_id: 7c…, revision_no: 1, stage_type: DISTRICT_REVIEW, status: OPEN, quorum: 2, assigned_to: u-officer-1, due_at: '2026-11-30T10:00:00Z', votes: 1, delegation_id: null, on_behalf_of: null, course_title: Electrician, candidate_count: 8 }] } } }
+  /api/workflow/stuck:
+    get:
+      tags: [Workflow]
+      summary: Overdue or escalated stages (STATE)
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error403' }
+  /api/workflow/batches/{id}/history:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Workflow]
+      summary: Revisions, stages, votes (who, on whose authority, rule version), overrides and assignment events
+      responses:
+        '200': { description: OK, content: { application/json: { example: { revisions: [], stages: [], votes: [{ decision: APPROVE, actualActorId: u-officer-1, representedOfficerId: u-officer-1, delegationId: null, revisionNo: 1, ruleVersion: 2, createdAt: '2026-11-28T09:00:00Z' }], events: [], overrides: [] } } } }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/workflow/stages/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Workflow]
+      summary: Stage detail with candidates and votes
+      responses:
+        '200': { description: OK }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/workflow/stages/{id}/decisions:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Workflow]
+      summary: Approve, send back or reject (DISTRICT_OFFICER / QUALITY / STATE, per stage)
+      description: |
+        Serialized per stage (row lock). The batch advances exactly once when the quorum is met.
+        One person counts once, and one officer's authority counts once, even through delegation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Decision' }
+            examples:
+              approve: { value: { decision: APPROVE } }
+              delegated: { value: { decision: APPROVE, onBehalfOf: u-officer-2 } }
+              sendBack: { value: { decision: RETURN, reason: Row 3 marks look wrong } }
+              finalWithOverride: { value: { decision: APPROVE, overrides: [{ candidateId: 3b…, reason: Hospitalised; medical certificate verified } ] } }
+      responses:
+        '200':
+          description: Recorded
+          content: { application/json: { examples: { waiting: { value: { advanced: false, approvals: 1, quorum: 2, revisionStatus: IN_REVIEW } }, advanced: { value: { advanced: true, nextStage: STATE_REVIEW, revisionStatus: IN_REVIEW } }, approved: { value: { advanced: true, revisionStatus: APPROVED } } } } }
+        '400': { description: 'REASON_REQUIRED, OVERRIDE_NOT_ALLOWED, OVERRIDE_REASON_REQUIRED, OVERRIDE_NOT_NEEDED, UNKNOWN_CANDIDATE, VALIDATION_FAILED', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Wrong role, outside district, or no active delegation (expired/revoked), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { description: 'STAGE_CLOSED, ALREADY_VOTED, AUTHORITY_ALREADY_USED', content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { error: { code: STAGE_CLOSED, message: This stage is already PASSED } } } } }
+  /api/workflow/officers:
+    get:
+      tags: [Workflow]
+      summary: Active district officers (staff except CENTRE)
+      responses:
+        '200': { description: OK, content: { application/json: { example: [{ userId: u-officer-2, name: Sanjay Gupta, districtId: district-1 }] } } }
+  /api/workflow/delegations:
+    get:
+      tags: [Workflow]
+      summary: Delegations given or received by the caller (STATE sees all)
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Workflow]
+      summary: Hand your queue to a colleague for a time window (DISTRICT_OFFICER)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [delegateId, endsAt], properties: { delegateId: { type: string }, startsAt: { type: string, format: date-time }, endsAt: { type: string, format: date-time } } }
+            example: { delegateId: u-officer-4, endsAt: '2026-12-05T18:00:00Z' }
+      responses:
+        '201': { description: Created }
+        '400': { description: 'SELF_DELEGATION, INVALID_DELEGATE, INVALID_WINDOW (max 60 days)' }
+  /api/workflow/delegations/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    delete:
+      tags: [Workflow]
+      summary: Revoke a delegation (the delegator or STATE); takes effect immediately
+      responses:
+        '200': { description: Revoked }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/workflow/stream:
+    get:
+      tags: [Workflow]
+      summary: Live updates (Server-Sent Events), any role
+      description: |
+        Token in the query (`access_token`) because EventSource cannot send headers. Emits
+        `event: resync` on connect (reload everything) and `event: change` with
+        `{type, resource, id, version}` hints only — never payload data — filtered by scope.
+        Heartbeat comment every 15 s; the stream closes when the token expires.
+      security: []
+      parameters:
+        - { name: access_token, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: text/event-stream
+          content:
+            text/event-stream:
+              example: "event: change\ndata: {\"type\":\"revision.status_changed\",\"resource\":\"batch\",\"id\":\"7c…\",\"version\":3}\n\n"
+        '401': { $ref: '#/components/responses/Error401' }
+
+  # ------------------------------------------------------------------ certificate
+  /api/certificate/me/certificates:
+    get:
+      tags: [Certificates]
+      summary: The candidate's own certificates (CANDIDATE)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Certificate' } } } } }
+  /api/certificate/certificates/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Certificates]
+      summary: 'Certificate detail (scoped: owner candidate, its centre, district, QUALITY, STATE)'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Certificate' } } } }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/certificate/batches/{id}/issuance:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Certificates]
+      summary: Issuance progress and per-candidate outcome of an approved batch (staff, scoped)
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { example: { summary: { issued: 71, active: 60, pending: 11, skipped: 4 }, outcomes: [{ candidateId: 3b…, outcome: SKIPPED_NOT_QUALIFIED }], certificates: [{ id: c1…, number: SP-2026-7K3Q-M9XD-2HTA, status: ACTIVE, job: { status: DONE, attempts: 0 } }] } } }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/certificate/certificates/{id}/revoke:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Certificates]
+      summary: Cancel a certificate (STATE). Terminal; also voids a pending replacement.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5 } } }, example: { reason: Reported as fake by employer } } }
+      responses:
+        '200': { description: Revoked (includes journalPosition) }
+        '409': { description: NOT_ACTIVE }
+  /api/certificate/certificates/{id}/download-link:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Certificates]
+      summary: Short-lived (5 min) signed download link (same scope as viewing)
+      responses:
+        '200': { description: OK, content: { application/json: { example: { token: YzFlN…, expiresAt: '2026-11-28T10:20:00Z' } } } }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { description: NOT_READY (PDF not stored yet) }
+  /api/certificate/downloads/{token}:
+    get:
+      tags: [Certificates]
+      summary: Download the PDF with a signed token (no bearer needed; the token is the authorization)
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: PDF, content: { application/pdf: {} } }
+        '403': { description: Link expired }
+        '404': { description: Invalid or forged token }
+  /api/certificate/certificates/{id}/corrections:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Certificates]
+      summary: Request a name correction on your ACTIVE certificate (CANDIDATE)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [requestedName, reason], properties: { requestedName: { type: string }, reason: { type: string } } }, example: { requestedName: Asha Kumaari, reason: Spelling mistake in first name } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Correction' } } } }
+        '400': { description: 'INVALID_NAME, NO_CHANGE' }
+        '409': { description: 'CORRECTION_PENDING, NOT_ACTIVE' }
+  /api/certificate/corrections:
+    get:
+      tags: [Certificates]
+      summary: 'Corrections (STATE: all, filter by status; CANDIDATE: own)'
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [PENDING, APPROVED, REJECTED, COMPLETED, VOID] } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Correction' } } } } }
+  /api/certificate/corrections/{id}/decision:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Certificates]
+      summary: Approve or reject a correction (STATE)
+      description: Approval creates a PENDING replacement; once its PDF is stored it becomes ACTIVE and the old certificate becomes SUPERSEDED in the same transaction.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [approve, reason], properties: { approve: { type: boolean }, reason: { type: string } } }, example: { approve: true, reason: Matches ID document } } }
+      responses:
+        '200': { description: Decided, content: { application/json: { schema: { $ref: '#/components/schemas/Correction' } } } }
+        '409': { description: 'ALREADY_DECIDED, NOT_ACTIVE, REPLACEMENT_IN_PROGRESS' }
+  /api/certificate/stuck:
+    get:
+      tags: [Certificates]
+      summary: Failed or long-pending issuance jobs (STATE)
+      responses:
+        '200': { description: OK }
+
+  # ------------------------------------------------------------------ notification
+  /api/notification/certificates/{id}/delivery:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Notifications]
+      summary: Delivery state machine and attempts for a certificate (STATE, or the owning CANDIDATE)
+      responses:
+        '200': { description: OK, content: { application/json: { example: { delivery: { state: DELIVERED, deliveredChannel: whatsapp, waAttempts: 1, smsAttempts: 0 }, attempts: [{ channel: whatsapp, attemptNo: 1, clientRef: 'd1…:whatsapp:1', status: DELIVERED }] } } } }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/notification/stuck:
+    get:
+      tags: [Notifications]
+      summary: Exhausted or long-undelivered messages and provider anomalies (STATE)
+      responses:
+        '200': { description: OK, content: { application/json: { example: { deliveries: [], anomalies: [{ kind: DELIVERED_AFTER_FINAL_FAILURE, detail: … }] } } } }
+  /api/notification/deliveries/{id}/resend:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Notifications]
+      summary: Manually restart an EXHAUSTED delivery (STATE)
+      responses:
+        '200': { description: OK, content: { application/json: { example: { resent: true } } } }
+  /api/notification/callbacks/{channel}:
+    post:
+      tags: [Internal (service-to-service, not routed by the gateway)]
+      summary: Provider delivery receipt (called by WhatsApp/SMS providers on the internal network)
+      description: Authenticated by the `token` query parameter. Duplicates are dropped; out-of-order statuses are ignored by precedence.
+      security: []
+      parameters:
+        - { name: channel, in: path, required: true, schema: { type: string, enum: [whatsapp, sms] } }
+        - { name: token, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [clientRef, status], properties: { clientRef: { type: string }, providerMessageId: { type: string }, status: { type: string, enum: [ACCEPTED, SENT, DELIVERED, FAILED, EXPIRED] }, occurredAt: { type: string } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { example: { result: applied } } } }
+        '403': { description: Bad callback token }
+
+  # ------------------------------------------------------------------ partner admin
+  /api/partners/:
+    get:
+      tags: [Partners (admin)]
+      summary: List partners and their keys (STATE)
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Partners (admin)]
+      summary: Register a partner portal (STATE). The webhook signing secret is shown once.
+      description: Webhook URL must be https and must not resolve to a private/loopback/link-local address.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, webhookUrl: { type: string, format: uri } } }, example: { name: Example Jobs, webhookUrl: 'https://jobs.example.com/skillpass/webhooks' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { example: { id: 0f…, name: Example Jobs, webhookUrl: 'https://jobs.example.com/skillpass/webhooks', webhookSecret: whsec_KytrVvzVrXCPFGPGQ1aqVJ6_OkZRI0TG } } } }
+        '400': { description: 'INVALID_URL, INSECURE_URL, PRIVATE_ADDRESS' }
+  /api/partners/{id}/keys:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Partners (admin)]
+      summary: Issue an API key (STATE). Shown once. Rotate by issuing a new key, then revoking the old one.
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { ratePerSec: { type: integer, maximum: 10000 }, burst: { type: integer, maximum: 100000 } } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { example: { keyId: XNM31WSJQBG2YY0M, apiKey: spk_XNM31WSJQBG2YY0M_czoYJIjmY0ZNuTowFY02WizZBQb6h9kw-YJ_wrOOa2Q, ratePerSec: 50, burst: 5000 } } } }
+        '404': { $ref: '#/components/responses/Error404' }
+  /api/partners/{id}/keys/{keyId}:
+    delete:
+      tags: [Partners (admin)]
+      summary: Revoke a key (STATE). Propagates to verification within seconds.
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: keyId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Revoked, content: { application/json: { example: { keyId: XNM31WSJQBG2YY0M, status: REVOKED } } } }
+        '409': { description: NOT_ACTIVE }
+  /api/partners/webhooks:
+    get:
+      tags: [Partners (admin)]
+      summary: Webhook delivery jobs (STATE)
+      parameters:
+        - { name: partnerId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, DELIVERED, DEAD] } }
+      responses:
+        '200': { description: OK }
+  /api/partners/webhooks/{id}/redeliver:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Partners (admin)]
+      summary: Manually redeliver a DEAD webhook job (STATE)
+      responses:
+        '200': { description: Requeued }
+        '409': { description: NOT_DEAD }
+
+  # ------------------------------------------------------------------ verification
+  /api/verify/{number}:
+    get:
+      tags: [Verification (public)]
+      summary: Check one certificate (no login; this is what the QR code opens)
+      security: []
+      parameters: [{ name: number, in: path, required: true, schema: { type: string, example: SP-2026-7K3Q-M9XD-2HTA } }]
+      responses:
+        '200':
+          description: Result (always 200 when the verification store is reachable; status tells the answer)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/VerifyResult' }
+                  - { type: object, properties: { checkedAt: { type: string, format: date-time }, dataAsOf: { type: [string, 'null'], format: date-time } } }
+              examples:
+                valid: { value: { number: SP-2026-7K3Q-M9XD-2HTA, status: VALID, certificate: { holderName: 'A*** K*****', courseTitle: Electrician (Domestic), issuedAt: '2026-11-28T09:12:00Z' }, checkedAt: '2026-11-28T10:00:00Z', dataAsOf: '2026-11-28T09:59:59Z' } }
+                replaced: { value: { number: SP-2026-7K3Q-M9XD-2HTA, status: SUPERSEDED, certificate: { holderName: 'A*** K*****', courseTitle: Electrician (Domestic), issuedAt: '2026-11-28T09:12:00Z' }, replacedBy: SP-2026-Q1WE-8RTY-ZX3C } }
+                unverifiable: { value: { number: SP-2026-7K3Q-M9XD-2HTA, status: UNVERIFIABLE, retryAfterSeconds: 10 } }
+        '429': { description: RATE_LIMITED (per IP), headers: { Retry-After: { schema: { type: integer } } } }
+        '503': { description: Store unavailable (body status UNVERIFIABLE) or BUSY, headers: { Retry-After: { schema: { type: integer } } } }
+  /api/partner/v1/verify:
+    post:
+      tags: [Partner API]
+      summary: Check up to 1,000 certificates in one request
+      description: |
+        Quota cost = number of certificates. Sending the name you hold returns `nameMatch` without
+        revealing ours. Checked certificates are remembered so you receive a webhook if one is later
+        revoked or replaced.
+      security: [{ apiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [certificates]
+              properties:
+                certificates:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { type: object, required: [number], properties: { number: { type: string }, name: { type: string } } }
+            example: { certificates: [{ number: SP-2026-7K3Q-M9XD-2HTA, name: Asha Kumari }, { number: SP-2026-0000-0000-0000 }] }
+      responses:
+        '200':
+          description: One result per requested number, in order
+          headers: { X-RateLimit-Remaining: { schema: { type: integer } } }
+          content:
+            application/json:
+              schema: { type: object, properties: { results: { type: array, items: { $ref: '#/components/schemas/VerifyResult' } }, checkedAt: { type: string }, dataAsOf: { type: [string, 'null'] } } }
+              example: { results: [{ number: SP-2026-7K3Q-M9XD-2HTA, status: VALID, certificate: { holderName: 'A*** K*****', courseTitle: Electrician (Domestic), issuedAt: '2026-11-28T09:12:00Z' }, nameMatch: true }, { number: SP-2026-0000-0000-0000, status: NOT_FOUND }], checkedAt: '2026-11-28T10:00:00Z', dataAsOf: '2026-11-28T09:59:59Z' }
+        '400': { description: VALIDATION_FAILED (e.g. more than 1,000 items) }
+        '401': { description: INVALID_API_KEY, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429':
+          description: RATE_LIMITED or DEGRADED_LIMIT
+          headers: { Retry-After: { schema: { type: integer } } }
+          content: { application/json: { example: { error: { code: RATE_LIMITED, message: 'This request needs 1000 lookups; quota exhausted', retryAfterMs: 9800 } } } }
+        '503': { description: BUSY, or store unavailable (every result UNVERIFIABLE) }
+
+  # ------------------------------------------------------------------ internal
+  /internal/journal:
+    get:
+      tags: [Internal (service-to-service, not routed by the gateway)]
+      summary: 'certificate service: gapless lifecycle journal page (used by verification)'
+      security: [{ internalToken: [] }]
+      parameters:
+        - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        '200': { description: OK, content: { application/json: { example: { head: 1042, events: [{ position: 1041, eventId: 5d…, certificateId: c1…, version: 2, type: revoked, snapshot: { number: SP-2026-…, status: REVOKED }, occurredAt: '2026-11-28T10:00:00Z' }] } } } }
+        '403': { description: Missing or wrong internal token }
+  /internal/journal/digest:
+    get:
+      tags: [Internal (service-to-service, not routed by the gateway)]
+      summary: 'certificate service: digest of authoritative state at a journal position (rebuild verification)'
+      security: [{ internalToken: [] }]
+      parameters: [{ name: upto, in: query, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: OK, content: { application/json: { example: { upto: 1042, count: 980, digest: 9f86d0…, registryConsistent: true } } } }
+  /internal/projection/status:
+    get:
+      tags: [Internal (service-to-service, not routed by the gateway)]
+      summary: 'verification: active generation, checkpoint, freshness, leadership, last rebuild'
+      security: [{ internalToken: [] }]
+      responses:
+        '200': { description: OK, content: { application/json: { example: { generation: 2, position: 1042, freshAsOf: '2026-11-28T10:00:00Z', fresh: true, leader: true, last_rebuild: { ok: true, digest: 9f86d0…, authoritative: 9f86d0… } } } } }
+  /internal/projection/rebuild:
+    post:
+      tags: [Internal (service-to-service, not routed by the gateway)]
+      summary: 'verification: rebuild the projection from the journal (runs on the leader, swaps after digest check)'
+      security: [{ internalToken: [] }]
+      responses:
+        '202': { description: Accepted }
+
+webhooks:
+  certificateChanged:
+    post:
+      summary: A certificate you checked was revoked or replaced
+      description: Signed with your webhook secret; see docs/api/WEBHOOKS.md. At-least-once; dedupe by X-SkillPass-Event-Id. Retried with backoff for 72 h.
+      parameters:
+        - { name: X-SkillPass-Event-Id, in: header, required: true, schema: { type: string, format: uuid } }
+        - { name: X-SkillPass-Signature, in: header, required: true, schema: { type: string, example: 't=1795850102,v1=5f1c…' } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/WebhookPayload' } } }
+      responses:
+        '200': { description: Any 2xx acknowledges delivery }

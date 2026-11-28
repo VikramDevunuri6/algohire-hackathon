@@ -168,9 +168,10 @@ lock is far from a bottleneck. The deployment plan explains how to shard it if i
 * Exactly one projector instance is active, elected with `pg_try_advisory_lock` on the
   verification database. If the leader dies, its session ends, the lock frees, and another replica
   takes over.
-* Input A, the fast path: a JetStream consumer on `sp.cert.journal.>`. For an event at position
-  `p`: if `p <= checkpoint`, skip; if `p == checkpoint + 1`, apply; if `p > checkpoint + 1`, fetch
-  the missing range from the journal API first.
+* Input A, the fast path: a plain (non-durable) NATS subscription on `sp.cert.journal.>`. A message
+  is only a *nudge* that carries the entry. For an entry at position `p`: if `p <= checkpoint`,
+  skip; if `p == checkpoint + 1`, apply; if `p > checkpoint + 1`, catch up from the journal API
+  first. Losing a nudge is harmless, which is why no durable consumer or ack is needed here.
 * Input B, the source of truth: every 2 seconds the leader calls
   `GET certificate:/internal/journal?after=<checkpoint>&limit=500`, which returns events and the
   current `head`. It applies the events in order. **When it has caught up to the head it records
@@ -199,7 +200,7 @@ it is no longer valid", and 40 s is inside that minute.
 
 ### 4.4 Cache races
 
-Redis caches projection rows (`cert:<number>` → `{status, version, …}`, TTL 10 s). Cache writes
+Redis caches projection rows (`vcert:<generation>:<number>` → `{status, version, …}`, TTL 10 s). Cache writes
 go through a Lua script that **only writes if the stored version is lower** (compare-and-set on
 `version`). This closes the classic race in which a reader loads v1 (ACTIVE), the projector
 commits v2 (REVOKED) and writes it to the cache, and the reader then writes v1 back: the reader's
@@ -232,18 +233,20 @@ registry synchronously and returns `UNVERIFIABLE` if it cannot (**planned**).
 
 ### 4.7 Rebuild (moment 11) while live events flow
 
-`POST /internal/projection/rebuild` (state-office/ops only):
-1. Create the empty shadow tables `cert_view_shadow` and `projection_checkpoint` (row `shadow`).
-2. Replay the journal from position 0 into the shadow in pages. The live projector keeps
-   updating the live table at the same time, so answers are unaffected.
-3. Take the projector mutex (in-process, plus the advisory lock already held), catch the shadow
-   up to the current head, then in one transaction **swap**: rename live→old, shadow→live, and
-   copy the shadow checkpoint over the live checkpoint.
-4. Compute `digest(position)` on both sides. `GET certificate:/internal/journal/digest?upto=P`
-   hashes the authoritative registry state *as of journal position P*, and verification hashes
-   the projection at P. They must be equal, otherwise the swap is rolled back. The test
-   `tests/integration/verification-rebuild.test.ts` also compares per-certificate answers before
-   and after.
+`POST /internal/projection/rebuild` (ops only, internal token) records a request; the projector
+leader picks it up. The projection is versioned by **generation**: every `cert_view` row has a
+`generation`, and `projection_state.active_generation` says which one answers queries.
+1. Create generation `g+1` with its own checkpoint at position 0.
+2. Replay the journal from position 0 into `g+1` in pages. The live projector keeps applying new
+   entries to generation `g` at the same time, so answers are unaffected.
+3. Take the projector mutex (live applies pause), catch `g+1` up to the current head, and compute
+   its digest at that position.
+4. Compare it with `GET certificate:/internal/journal/digest?upto=P`, the authoritative state as
+   of journal position P. **Only if they are equal** does one transaction set
+   `active_generation = g+1`. Otherwise the old generation stays active and the mismatch is
+   recorded in `projection_state.last_rebuild`. Old generations are deleted after a grace period.
+   The test `services/verification/test/integration/verification.test.ts` (M-11 / T-13) revokes and
+   issues certificates *during* a rebuild, then checks the digests and every answer.
 
 Rebuild also covers "the data behind verification is lost": drop the database, start
 verification, and it replays from position 0.
@@ -415,8 +418,8 @@ stateDiagram-v2
   SMS_UNKNOWN --> SMS_SENDING
   SMS_ACCEPTED --> DELIVERED
   SMS_ACCEPTED --> SMS_FAILED
-  SMS_FAILED --> SMS_SENDING: attempts < 3
-  SMS_FAILED --> EXHAUSTED: both channels exhausted → state-office queue, manual resend
+  SMS_FAILED --> SMS_SENDING: retry with backoff until give_up_at (24 h)
+  SMS_FAILED --> EXHAUSTED: give_up_at passed → state-office queue, manual resend
   DELIVERED --> [*]
 ```
 
@@ -432,9 +435,14 @@ Rules that give effectively-once:
 5. A `DELIVERED` receipt for an attempt that was already judged failed is a **contract violation**.
    It is recorded as `delivery_anomalies`, counted on a metric and alerted. It is never silently
    merged.
-6. Both providers down: per-provider circuit breaker. The delivery waits with capped exponential
-   backoff (up to 24 h), then `EXHAUSTED`. The candidate can still download the PDF from the
-   portal at any time.
+6. Failure classification: a timeout, a reset, or HTTP 500/502/504 is **ambiguous** (reconcile
+   first). A refused connection, HTTP 503/429 or a 4xx is a **definite non-acceptance**
+   (`*_FAILED`), which can move on.
+7. Both providers down: each attempt fails definitively and is retried with capped exponential
+   backoff. WhatsApp gets 3 attempts, then SMS is retried until `give_up_at` (24 h), then
+   `EXHAUSTED`. Nothing is lost while waiting, and the candidate can download the PDF from the
+   portal at any time. A per-provider circuit breaker is **not implemented**: backoff bounds the
+   load on a failing provider (see the limitations in README).
 
 **Claim:** under this provider contract, each certificate is announced through exactly one
 successful channel. Without the TTL guarantee from a real provider we only claim *at-least-once,

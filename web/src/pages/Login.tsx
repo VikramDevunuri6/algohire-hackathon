@@ -3,7 +3,22 @@ import { api } from '../api';
 import { setSession } from '../auth';
 import { useAction } from './ui';
 
+/** Seeded demo accounts (services/identity/src/seed.ts). Local demo convenience only. */
+const DEMO_ACCOUNTS = [
+  { username: 'state', label: 'State office — Priya Menon' },
+  { username: 'quality', label: 'Quality team — Arun Pillai' },
+  { username: 'officer1', label: 'District-1 officer — Kavitha Rao' },
+  { username: 'officer2', label: 'District-1 officer — Sanjay Gupta' },
+  { username: 'officer3', label: 'District-1 officer — Fatima Sheikh' },
+  { username: 'officer4', label: 'District-2 officer — Rahul Verma' },
+  { username: 'centre-a', label: 'Centre A — Sunrise Skills Centre (district-1)' },
+  { username: 'centre-b', label: 'Centre B — Lakeview Training Institute (district-2)' },
+];
+const DEMO_PASSWORD = 'skillpass-demo';
+const OTHER = '__other__';
+
 export function StaffLogin() {
+  const [choice, setChoice] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const a = useAction();
@@ -21,12 +36,34 @@ export function StaffLogin() {
           });
         }}
       >
-        <input placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} />
+        <select
+          value={choice}
+          onChange={(e) => {
+            const v = e.target.value;
+            setChoice(v);
+            if (v === OTHER) {
+              setUsername('');
+              setPassword('');
+            } else {
+              setUsername(v);
+              setPassword(v ? DEMO_PASSWORD : '');
+            }
+          }}
+        >
+          <option value="">— Select a user —</option>
+          {DEMO_ACCOUNTS.map((d) => (
+            <option key={d.username} value={d.username}>
+              {d.label} ({d.username})
+            </option>
+          ))}
+          <option value={OTHER}>Other user…</option>
+        </select>
+        {choice === OTHER && <input placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} />}
         <input placeholder="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button disabled={a.busy}>Log in</button>
+        <button disabled={a.busy || !username}>Log in</button>
       </form>
       {a.view}
-      <small>Demo users: state, quality, officer1–4, centre-a, centre-b (password in SETUP.md).</small>
+      <small>Pick a demo user: the demo password ({DEMO_PASSWORD}) is filled in for you.</small>
     </section>
   );
 }
