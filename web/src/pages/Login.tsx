@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { setSession } from '../auth';
-import { useAction } from './ui';
+import { useAction, useLoad } from './ui';
 
 /** Seeded demo accounts (services/identity/src/seed.ts). Local demo convenience only. */
 const DEMO_ACCOUNTS = [
@@ -68,11 +68,16 @@ export function StaffLogin() {
   );
 }
 
+interface DemoCandidate { name: string; phone: string; dateOfBirth: string }
+
 export function CandidateLogin() {
   const [phone, setPhone] = useState('+91');
   const [dob, setDob] = useState('');
   const [challengeId, setChallengeId] = useState<string>();
   const [code, setCode] = useState('');
+  const [demoCode, setDemoCode] = useState<string>();
+  // Only answered by the server when DEMO_MODE is on; otherwise 404 and the picker stays hidden.
+  const demo = useLoad<DemoCandidate[] | null>(() => api('GET', '/api/identity/auth/demo-candidates', undefined, { auth: false }).catch(() => null));
   const a = useAction();
   return (
     <section>
@@ -85,9 +90,30 @@ export function CandidateLogin() {
             void a.run(async () => {
               const r = await api('POST', '/api/identity/auth/candidate/otp', { phone, dateOfBirth: dob }, { auth: false });
               setChallengeId(r.challengeId);
+              setDemoCode(r.demoCode);
+              if (r.demoCode) setCode(r.demoCode);
             });
           }}
         >
+          {demo.data && demo.data.length > 0 && (
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const c = demo.data!.find((d) => `${d.phone}|${d.dateOfBirth}` === e.target.value);
+                if (c) {
+                  setPhone(c.phone);
+                  setDob(c.dateOfBirth);
+                }
+              }}
+            >
+              <option value="">— Demo: pick a candidate —</option>
+              {demo.data.map((d) => (
+                <option key={`${d.phone}|${d.dateOfBirth}|${d.name}`} value={`${d.phone}|${d.dateOfBirth}`}>
+                  {d.name} · {d.phone} · {d.dateOfBirth.split('-').reverse().join('/')}
+                </option>
+              ))}
+            </select>
+          )}
           <input placeholder="+91XXXXXXXXXX" value={phone} onChange={(e) => setPhone(e.target.value)} />
           <label>
             Date of birth <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
@@ -107,10 +133,14 @@ export function CandidateLogin() {
             });
           }}
         >
-          <span>If your details match, a 6-digit code was sent by SMS.</span>
+          {demoCode ? (
+            <span className="demo-note">Demo mode: your code is <b className="mono">{demoCode}</b> (also sent by SMS). It is filled in; just click Verify.</span>
+          ) : (
+            <span>If your details match, a 6-digit code was sent by SMS.</span>
+          )}
           <input placeholder="123456" value={code} onChange={(e) => setCode(e.target.value)} maxLength={6} />
           <button className="btn-primary" disabled={a.busy}>Verify</button>
-          <button type="button" onClick={() => setChallengeId(undefined)}>Start over</button>
+          <button type="button" onClick={() => { setChallengeId(undefined); setDemoCode(undefined); setCode(''); }}>Start over</button>
         </form>
       )}
       {a.view}

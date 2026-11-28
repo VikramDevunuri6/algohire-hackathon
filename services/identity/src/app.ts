@@ -18,7 +18,7 @@ const CONSUMER = 'identity';
 
 export async function buildIdentity(
   ctx: ServiceContext,
-  o: { signingKey: CryptoKey; otp: OtpSender; otpSecret: string; seed?: (svc: IdentityService) => Promise<void> },
+  o: { signingKey: CryptoKey; otp: OtpSender; otpSecret: string; seed?: (svc: IdentityService) => Promise<void>; demoMode?: boolean },
 ): Promise<ServiceParts & { service: IdentityService }> {
   const { database, log, bus, relay } = ctx;
   const service = new IdentityService(database.db, o.signingKey, o.otp, { ...DEFAULT_IDENTITY_CONFIG, otpSecret: o.otpSecret }, log, () => relay.kick());
@@ -31,7 +31,21 @@ export async function buildIdentity(
   });
   app.post('/auth/candidate/otp', async (req, res) => {
     const body = parse(z.object({ phone: z.string().regex(/^\+91[6-9]\d{9}$/), dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.body);
-    res.status(202).json({ ...(await service.requestOtp(body.phone, body.dateOfBirth)), message: 'If the details match a registered candidate, a code has been sent by SMS.' });
+    const { challengeId, code } = await service.requestOtp(body.phone, body.dateOfBirth);
+    res.status(202).json({
+      challengeId,
+      message: 'If the details match a registered candidate, a code has been sent by SMS.',
+      // DEMO_MODE only: show the code on screen instead of making the presenter open the SMS inbox.
+      // Never enable in production: it defeats OTP and reveals which candidates exist.
+      ...(o.demoMode && code ? { demoCode: code } : {}),
+    });
+  });
+  app.get('/auth/demo-candidates', async (_req, res) => {
+    if (!o.demoMode) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not available' } });
+      return;
+    }
+    res.json(await service.demoCandidates());
   });
   app.post('/auth/candidate/verify', async (req, res) => {
     const body = parse(z.object({ challengeId: z.string().max(64), code: z.string().max(10) }), req.body);

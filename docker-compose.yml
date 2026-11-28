@@ -115,6 +115,8 @@ services:
       OTP_SECRET: ${OTP_SECRET:-dev-otp-secret-change-me}
       SEED_DEMO: "true"
       DEMO_PASSWORD: ${DEMO_PASSWORD:-skillpass-demo}
+      # Demo convenience: candidate picker + OTP shown on screen. Must be false in production.
+      DEMO_MODE: ${DEMO_MODE:-true}
     volumes:
       - jwt-public:/run/keys/public:ro
       - jwt-private:/run/keys/private:ro

@@ -9,6 +9,7 @@ await runService('identity', join(import.meta.dirname, '../drizzle'), async (ctx
     signingKey: await loadPrivateKey(),
     otp: new HttpSmsOtpSender(env('SMS_PROVIDER_URL')),
     otpSecret: env('OTP_SECRET'),
+    demoMode: process.env.DEMO_MODE === 'true',
     seed: process.env.SEED_DEMO === 'true' ? (svc) => seedDemoUsers(svc, env('DEMO_PASSWORD')) : undefined,
   }),
 );

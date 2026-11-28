@@ -101,7 +101,7 @@ export class IdentityService {
    * Starts an OTP login. Always answers the same way whether or not the candidate exists, so the
    * endpoint cannot be used to discover who is registered. Rate limited per candidate.
    */
-  async requestOtp(phone: string, dateOfBirth: string): Promise<{ challengeId: string }> {
+  async requestOtp(phone: string, dateOfBirth: string): Promise<{ challengeId: string; code?: string }> {
     const fakeId = randomBytes(16).toString('hex');
     const [cand] = await this.db
       .select()
@@ -126,7 +126,8 @@ export class IdentityService {
     } catch (err) {
       this.log.warn({ err: String(err) }, 'OTP delivery failed');
     }
-    return { challengeId: ch!.id };
+    // `code` is returned to the caller only so DEMO_MODE can display it; the HTTP layer strips it otherwise.
+    return { challengeId: ch!.id, code };
   }
 
   async verifyOtp(challengeId: string, code: string) {
@@ -190,6 +191,15 @@ export class IdentityService {
       );
     });
     this.onCommit();
+  }
+
+  /** DEMO_MODE only: candidates who can log in, for the demo picker on the sign-in page. */
+  async demoCandidates() {
+    return this.db
+      .select({ name: candidatePrincipals.name, phone: candidatePrincipals.phone, dateOfBirth: candidatePrincipals.dateOfBirth })
+      .from(candidatePrincipals)
+      .orderBy(candidatePrincipals.name)
+      .limit(200);
   }
 
   async listUsers() {
