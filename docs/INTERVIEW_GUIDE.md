@@ -111,16 +111,18 @@ holes. At about 17 appends/s it is far from a bottleneck (ADR-0003).
 ### Verification consistency
 
 **Can a revoked certificate ever show as VALID?**
-Not later than Δ + cache TTL = 40 s after the revocation commits, and typically under a second.
+Yes, in the default mode, for the projection lag: measured 5–15 ms on the compose stack, and
+never at or after R + Δ (30 s). Say it plainly; it is a documented open gap. `?consistency=strong`
+closes it by asking the registry, at the price of depending on the certificate service. ACTIVE
+rows used to be cached too, which allowed up to 10 s more; we removed that.
 - **Revoked answers:** REVOKED/SUPERSEDED are always returned, even from a stale copy, because they
   can never become wrong.
 - **VALID answers:** returned only if `now − fresh_as_of ≤ 30 s`. `fresh_as_of` is the *send time*
   of a journal read that proved we had applied up to the head.
 - **Otherwise:** the answer is UNVERIFIABLE.
-- **Cache races:** a version compare-and-set stops a slow reader writing an older ACTIVE over a
-  newer REVOKED.
+- **Cache:** only terminal rows are cached, so the cache can never produce VALID.
 
-Tests: M-7, T-7, cache CAS.
+Tests: M-7, T-7, "N-4 window", "stale ACTIVE cache entry", "strong mode".
 
 **Isn't UNVERIFIABLE an availability failure?**
 Only when the certificate authority itself has been unreachable for more than 30 s. That is the

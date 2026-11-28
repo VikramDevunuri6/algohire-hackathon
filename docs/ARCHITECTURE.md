@@ -192,22 +192,43 @@ Let **Δ = `VERIFY_FRESHNESS_BUDGET_MS` (default 30 s)**. Every verification ans
 | not found | not fresh | `UNVERIFIABLE` (it might have been issued in the last Δ) |
 | projection DB unreachable | — | `UNVERIFIABLE` (HTTP 503 for single checks, per-item for bulk) |
 
-**Guarantee:** a certificate revoked or superseded at commit time `R` is never reported `VALID` in
-a response generated after `R + Δ + T_cache` (`T_cache` = 10 s, see §4.4), so 40 s worst case. In
-normal operation it takes well under a second, because JetStream delivers the event and the
-projector applies it at once. The brief requires that "an employer checking a minute later is told
-it is no longer valid", and 40 s is inside that minute.
+**Guarantee (default mode):** a certificate revoked or superseded at commit time `R` is never
+reported `VALID` in a response generated at or after `R + Δ` (Δ = 30 s).
+*Proof sketch:* `VALID` at time t requires `fresh_as_of ≥ t − Δ`. `fresh_as_of` is the send time
+s of a journal read that found the projection caught up to the head, so every commit before s,
+including R if R < s, was already applied. A VALID answer therefore implies R > s ≥ t − Δ, that
+is, t < R + Δ.
+
+**Open gap, stated exactly:** inside `[R, R + projection lag)` the default mode *can* still answer
+VALID for a revoked or replaced certificate. Measured on the compose stack (10 revocations,
+2026-11-28): the lag after the revoke call returned was 5–15 ms (median 8 ms), and 8 of 10
+samples saw 1–2 stale VALID answers in that window. The lag only approaches Δ when the projector
+cannot reach the certificate journal. That still meets "an employer checking a minute later is
+told it is no longer valid", but not a literal reading of "never shown as genuine, anywhere".
+
+**Closing it: `?consistency=strong`** (public `GET /api/verify/{n}?consistency=strong` and partner
+`POST /api/partner/v1/verify?consistency=strong`). Every VALID / NOT_FOUND / UNVERIFIABLE answer is
+confirmed against the certificate registry (`POST certificate:/internal/certificates/status`)
+before it is returned. A revocation is visible the moment it commits. If the registry cannot be
+reached, the answer is `UNVERIFIABLE`. Terminal answers are not re-checked: they cannot become
+wrong. The trade-off is that strong mode depends on the certificate service and costs one extra
+call. It is opt-in, so the default path keeps working through certificate-service outages.
+Tests: `verification.test.ts` "N-4 window", "strong mode".
 
 ### 4.4 Cache races
 
-Redis caches projection rows (`vcert:<generation>:<number>` → `{status, version, …}`, TTL 10 s). Cache writes
-go through a Lua script that **only writes if the stored version is lower** (compare-and-set on
-`version`). This closes the classic race in which a reader loads v1 (ACTIVE), the projector
-commits v2 (REVOKED) and writes it to the cache, and the reader then writes v1 back: the reader's
-write is rejected. If the projector crashes after committing but before writing the cache, the
-stale entry lives at most `T_cache`. Freshness is **never** cached per entry; it is always
-evaluated against the checkpoint row at answer time (cached in-process for ≤1 s). If Redis is
-down, the cache is bypassed (reads go straight to the projection) and correctness is unaffected.
+Redis caches **only terminal rows** (REVOKED, SUPERSEDED), under `vcert:<generation>:<number>`
+with TTL 10 s. Writes use a version compare-and-set Lua script. ACTIVE rows and misses are
+**always** read from the projection, and ACTIVE entries found in the cache are ignored.
+
+*Why:* an earlier version also cached ACTIVE rows. If the projector's post-commit cache write
+failed (Redis hiccup), a stale ACTIVE entry could be served for up to the TTL even after the
+projection said REVOKED: a second stale-VALID window on top of the projection lag. Caching only
+answers that can never become wrong removes that window entirely. Regression test:
+`verification.test.ts` "a stale ACTIVE entry in the cache can never produce VALID". Freshness is
+never cached per entry; it is evaluated against the checkpoint row at answer time (cached
+in-process for ≤1 s, which only makes it more conservative). If Redis is down, the cache is
+bypassed and correctness is unaffected.
 
 ### 4.5 Failure matrix
 
@@ -224,12 +245,14 @@ down, the cache is bypassed (reads go straight to the projection) and correctnes
 ### 4.6 Availability vs consistency, stated plainly
 
 For **negative** answers (revoked, replaced) we choose availability: they are safe to serve from
-any stale copy, forever. For **positive** answers we choose bounded consistency: we would rather
-say "can't confirm right now, retry in N seconds" than wrongly vouch for a revoked certificate.
-`UNVERIFIABLE` only appears if the certificate service is unreachable for more than 30 s. It does
-**not** appear when the approval side, the broker or Redis is down, and those are the outages the
-brief describes. An optional `?consistency=strong` query parameter (partner API) checks the
-registry synchronously and returns `UNVERIFIABLE` if it cannot (**planned**).
+any stale copy, forever. For **positive** answers the default mode chooses bounded staleness
+(the projection lag, milliseconds normally, never more than Δ) together with availability.
+`UNVERIFIABLE` only appears if the certificate service is unreachable for more than 30 s, and
+not when the approval side, the broker or Redis is down. Callers who cannot accept even
+milliseconds of staleness use `?consistency=strong`, which is linearizable with the registry
+and gives up availability when the registry is unreachable. The default is not strong because
+moment 6 requires verification to keep answering while other parts fail; strong mode would make
+every positive answer depend on the certificate service.
 
 ### 4.7 Rebuild (moment 11) while live events flow
 

@@ -179,9 +179,13 @@ docs              architecture, requirements, events, database, security, tests,
 
 Being explicit about what is **not** done or not proven:
 
+* **Open gap (N-4), default verification mode:** for a few milliseconds after a revocation or
+  replacement commits (measured 5–15 ms; at most 30 s if verification cannot reach the
+  certificate journal), a check can still say VALID. `?consistency=strong` closes this by
+  confirming with the registry, at the cost of depending on the certificate service. It is
+  opt-in so the default keeps answering during outages (ARCHITECTURE §4.3, ADR-0004).
 * **Verification needs the certificate service for positive answers.** If it is unreachable for
-  more than 30 s, VALID becomes UNVERIFIABLE (by design, ADR-0004). A synchronous
-  `?consistency=strong` mode for partners was designed but not built.
+  more than 30 s, VALID becomes UNVERIFIABLE (by design, ADR-0004).
 * **Effectively-once delivery depends on the provider contract** (client-reference dedup, status
   query, TTL expiry). Real WhatsApp needs a BSP that offers this. Without it, the guarantee is
   at-least-once with duplicates detected as anomalies.
@@ -198,6 +202,6 @@ Being explicit about what is **not** done or not proven:
 * **A webhook is created only for partners whose check reached the partner service.** If
   verification's outbox loses a record before relay (not expected: it is transactional), that
   partner would miss a notification. There is no periodic re-subscription sweep.
-* **Next steps:** strong-consistency verify mode, circuit breakers, signed provider callbacks,
+* **Next steps:** circuit breakers, signed provider callbacks,
   esbuild-bundled images, a k6 load test for results day, a UI smoke test with Playwright, and
   KMS-backed column encryption for phone numbers.
